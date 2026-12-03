@@ -49,7 +49,7 @@ test('classic scripts refuse top-level return, await and broken syntax', () => {
 
 test('modules are still checked as ES modules', () => {
   ok('<script type="module">const x = await Promise.resolve(1); export {}</script>')
-  ok('<script type=" MODULE ">export const y = 2</script>')
+  ok('<script type="MODULE">export const y = 2</script>')
   refused('<script type="module">import {</script>')
 })
 
@@ -68,6 +68,38 @@ test('JavaScript MIME types are checked; a type with parameters only warns', () 
   const r = check(page('<script type="text/javascript; charset=utf-8">return; it\'s data</script>'))
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /warning: .*will not run/)
+})
+
+test('type and language follow the spec: exact empty, trimmed type, untrimmed language', () => {
+  // Bodies tell the outcomes apart: "return" is refused by both parsers, "export {}"
+  // only as a classic script, so ok() on either means the script was skipped.
+  const classic = (attrs) => { refused(`<script ${attrs}>export {}</script>`, /export/); refused(`<script ${attrs}>return</script>`, /Illegal return/) }
+  const module = (attrs) => { ok(`<script ${attrs}>export {}</script>`); refused(`<script ${attrs}>import {</script>`) }
+  const skipped = (attrs) => { ok(`<script ${attrs}>return</script>`); ok(`<script ${attrs}>export {}</script>`) }
+  classic('')
+  classic('type=""')
+  classic('type="" language="vbscript"')        // a present type wins over language
+  classic('language=""')
+  classic('language="JavaScript"')
+  classic('language="javascript1.5"')
+  classic('type=" text/javascript\t"')
+  classic('type="\ntext/ECMAScript\f"')
+  skipped('type=" "')                           // only an exactly empty type means JavaScript
+  skipped('type="\t\n\r\f "')
+  skipped('type="text/plain" language="javascript"')
+  skipped('language=" javascript"')             // language is not trimmed
+  skipped('language="vbscript"')
+  skipped('language="module"')                  // "text/module" is no script type
+  skipped('type=" text/javascript"')       // only ASCII whitespace is trimmed
+  skipped('type="text/javascript "')
+  skipped('type="text/javascript2"')
+  module('type="module"')
+  module('type="MoDuLe"')
+  skipped('type=" MODULE\t\n"')
+  skipped('type=" module"')
+  skipped('type="module﻿"')
+  skipped('type="mod ule"')
+  skipped('type="text/module"')
 })
 
 test('external scripts, data blocks, comments and templates are skipped', () => {

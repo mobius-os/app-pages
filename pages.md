@@ -325,8 +325,10 @@ loads. So the tree matches a browser's, namespaces included: text inside
 `<template>` content hold no scripts; `<svg><script/>` closes itself (an HTML
 `<script/>` does not); `<foreignObject>` content is HTML again; and a MathML
 `<script>` is not a script. It compiles inline HTML and SVG scripts (no `src`,
-or for SVG no `href`) whose `type` is absent, empty, a JavaScript MIME type or
-`module`; data blocks (JSON-LD, import maps, `text/template`) are skipped, and
+or for SVG no `href`) whose `type` is absent, exactly empty, a JavaScript MIME
+type or `module` (case-insensitive; only MIME matching ignores outer ASCII whitespace);
+with no `type`, a non-empty `language` such as `javascript` names the MIME type
+`text/<language>`. A `type` of only spaces is data, not code. Data blocks (JSON-LD, import maps, `text/template`) are skipped, and
 `text/javascript; charset=…` only gets a warning, since browsers treat a type
 with parameters as data. A `nomodule` script is still checked, because older
 browsers run it. A `<script>` the file leaves open is refused outright, as is
@@ -373,10 +375,12 @@ const JS_MIME = new Set(['application/ecmascript', 'application/javascript', 'ap
 function kind(el) {                     // the HTML spec's script-type rules
   const a = Object.fromEntries(el.attrs.map((x) => [x.name, x.value]))  // parse5 keeps a duplicate's first value
   if (el.namespaceURI === HTML ? 'src' in a : 'href' in a) return []  // external: the inline text never runs
-  const t = 'type' in a ? a.type.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '').toLowerCase()
-    : a.language ? `text/${a.language.toLowerCase()}` : ''
-  if (t === '' || JS_MIME.has(t)) return ['classic']
-  if (t === 'module') return ['module']
+  // Only an exactly empty type, or no type and no (or an empty) language, means JavaScript.
+  if ('type' in a ? a.type === '' : !a.language) return ['classic']
+  // Otherwise type loses ASCII whitespace at its ends (so " " is data); language is used as written.
+  const t = ('type' in a ? a.type.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '') : `text/${a.language}`).toLowerCase()
+  if (JS_MIME.has(t)) return ['classic']
+  if (a.type?.toLowerCase() === 'module') return ['module']
   if (JS_MIME.has(t.split(';')[0].trim())) return [null, `type=${JSON.stringify(t)} has parameters, so browsers will not run this script`]
   return []                             // importmap, JSON-LD, templates: data, not code
 }
