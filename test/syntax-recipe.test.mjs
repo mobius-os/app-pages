@@ -78,10 +78,36 @@ test('external scripts, data blocks, comments and templates are skipped', () => 
   ok('<template><script>return</script></template>')
 })
 
-test('every script is checked, including nomodule and one left open at end of file', () => {
+test('every script is checked, including nomodule', () => {
   refused('<script>ok()</script><script>return</script>', /Illegal return/)
   refused('<script nomodule>return</script>', /Illegal return/)
-  refused('<script>const a = "<p>"; if (a) {', /SyntaxError/)
+})
+
+test('a script left open at end of file is refused, whatever it holds', () => {
+  // Browsers never run it, and Python versions differ on whether its text is
+  // reported, so the recipe refuses it without compiling anything.
+  const never = /line \d+: never closed/
+  refused('<script>const a = "<p>"; if (a) {', never)
+  refused('<script>ok()', never)
+  refused('<script>', never)
+  refused('<script src="a.js">', never)
+  refused('<script type="application/ld+json">{}', never)
+  refused('<script/>ok()', never)
+})
+
+test('JavaScript, not Python, decides what is whitespace', () => {
+  ok('<script></script>')
+  ok('<script> \t\n\u00a0\ufeff\u2028</script>')
+  // Python's str.strip() drops these; JavaScript does not treat them as space.
+  refused('<script>\u0085</script>')
+  refused('<script>\u001c</script>')
+  refused('<script type="module">\u0085</script>')
+})
+
+test('non-ASCII source reaches the parser intact', () => {
+  ok('<script>const s = "café ✓ 😀"; const π = 3.14</script>')
+  refused('<script>const s = \'café\'s\'</script>')
+  ok('<script type="module">export const ü = "ß"</script>')
 })
 
 test('text that only looks like a script is never compiled', () => {
@@ -102,6 +128,6 @@ test('a duplicate attribute keeps its first value', () => {
 
 test('a self-closing script still opens a script element', () => {
   refused('<script/>return</script>', /Illegal return/)
-  refused('<script />return', /Illegal return/)
+  refused('<script />return', /never closed/)
   ok('<script/>ok()</script><p>after</p>')
 })

@@ -327,8 +327,10 @@ with parameters as data), commented-out scripts, `<template>` content and
 text that only looks like a script (inside `<textarea>`, `<title>`,
 `<noscript>` or after `<plaintext>`). It does not decide whether a script
 would actually run: a `nomodule` script is still checked, because older
-browsers run it, and a `<script>` left open at the end of the file is checked
-too, because it is an authoring mistake either way. Classic scripts compile as
+browsers run it. A `<script>` left open at the end of the file is refused
+outright: browsers never run it, and parsers differ on what text it holds.
+Every script body goes to the JavaScript parser as written, even a blank one,
+so only JavaScript decides what counts as whitespace. Classic scripts compile as
 plain scripts, as in a browser: `module` or `require` are ordinary names, and
 a top-level `return` or `await` is an error. Do not swap in `node --check` on
 a `.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases
@@ -336,11 +338,11 @@ wrong. Modules are checked as ES modules.
 
 ```bash
 python3 - page.html <<'PY'
-import os, subprocess, sys, tempfile
+import subprocess, sys
 from html.parser import HTMLParser
-CLASSIC = ["node", "-e", 'const fs = require("fs"), vm = require("vm"), f = process.argv[1];'
-           'try { new vm.Script(fs.readFileSync(f, "utf8"), { filename: f }) }'
-           'catch (e) { console.error(e.stack || String(e)); process.exit(1) }']
+CLASSIC = ["node", "-e", 'try { new (require("vm").Script)(require("fs").readFileSync(0, "utf8"),'
+           ' { filename: "script" }) } catch (e) { console.error(e.stack || String(e)); process.exit(1) }']
+MODULE = ["node", "--input-type=module", "--check"]  # source from stdin: no temp files
 JS_MIME = {"application/ecmascript", "application/javascript", "application/x-ecmascript",
            "application/x-javascript", "text/ecmascript", "text/javascript", "text/jscript",
            "text/livescript", "text/x-ecmascript", "text/x-javascript",
@@ -388,16 +390,13 @@ class Scripts(HTMLParser):
         self.open = None
 
 p = Scripts(); p.feed(open(sys.argv[1], encoding="utf-8").read()); p.close()
-if p.open: p.finish()                 # an unclosed script: still lint its text
 failed = False
-for k, line, body in p.found:
-    if not body.strip(): continue
-    with tempfile.NamedTemporaryFile("w", suffix=".mjs" if k == "module" else ".js",
-                                     delete=False) as f:
-        f.write(body)
-    cmd = ["node", "--check"] if k == "module" else CLASSIC
-    r = subprocess.run(cmd + [f.name], capture_output=True, text=True)
-    os.unlink(f.name)
+if p.open:                            # browsers never run a script cut off by the end of file
+    failed = True
+    print(f"<script> at line {p.open[1]}: never closed; add </script>")
+for k, line, body in p.found:         # no strip(): JavaScript, not Python, defines whitespace
+    r = subprocess.run(MODULE if k == "module" else CLASSIC, input=body,
+                       capture_output=True, encoding="utf-8", errors="replace")
     if r.returncode:
         failed = True
         print(f"<script> at line {line}:\n{r.stderr}")
