@@ -317,9 +317,10 @@ the app's Share sheet.
 ### Syntax-check inline JS before publishing
 
 Run this on `page.html`. Exit 0 means every script parsed, 1 means one will
-not — fix it before publishing — and 2 means nothing was checked (the page
-could not be read, or the parser could not be loaded or run), which is not a
-pass. It is a best-effort authoring lint, not a browser emulator.
+not — fix it before publishing — and 2 means the page was not fully checked (it
+could not be read, the parser could not be loaded, or a module's `node --check`
+failed to start, was killed by a signal or exited with anything but 0 or 1),
+which is not a pass. It is a best-effort authoring lint, not a browser emulator.
 
 - **Which scripts.** parse5, the spec-conformant HTML parser that ships with
   the Möbius shell, builds the page's tree as a browser would, namespaces
@@ -393,11 +394,15 @@ function kind(el) {                     // the HTML spec's script-type rules
 
 let html
 try { html = readFileSync(process.argv[2], 'utf8') } catch (e) { console.log(`cannot read ${process.argv[2]}: ${e.message}; nothing checked`); process.exit(2) }
-const scripts = []
-;(function walk(node) {                 // <template> content sits outside childNodes, so it is skipped
+// An explicit stack, not recursion, so any nesting depth is walked; children are
+// pushed last-first, one at a time, so scripts come out in document order.
+// <template> content sits outside childNodes, so it is skipped.
+const scripts = [], stack = [parse5.parse(html, { sourceCodeLocationInfo: true })]
+while (stack.length) {
+  const node = stack.pop(), kids = node.childNodes ?? []
   if (node.tagName === 'script' && (node.namespaceURI === HTML || node.namespaceURI === SVG)) scripts.push(node)
-  for (const child of node.childNodes ?? []) walk(child)
-})(parse5.parse(html, { sourceCodeLocationInfo: true }))
+  for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i])
+}
 
 // Whether a start tag closed itself is the tokenizer's call, not the text's: in
 // <script a=b/> the slash belongs to the unquoted value. So the tag's exact
@@ -431,8 +436,13 @@ for (const el of scripts) {
     try { new vm.Script(body, { filename: 'script' }) } catch (e) { error = e.stack || String(e) }
   } else {
     const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: body, encoding: 'utf8' })
-    if (r.error) { console.log(`node --check could not run: ${r.error.message}; not fully checked`); process.exit(2) }
-    if (r.status !== 0) error = r.stderr || `node --check stopped: ${r.status ?? r.signal}`
+    // Only exit 1 is a syntax verdict; failing to start, a signal or any other
+    // status means the module was not fully checked, which is not a pass or a fail.
+    if (r.error || r.signal || (r.status !== 0 && r.status !== 1)) {
+      console.log(`<script type=module> at line ${line}: node --check did not finish (${r.error?.message ?? r.signal ?? `exit ${r.status}`}); not fully checked`)
+      process.exit(2)
+    }
+    if (r.status === 1) error = r.stderr || 'node --check reported a syntax error'
   }
   if (error) { failed = true; console.log(`<script> at line ${line}:\n${error}`) }
 }

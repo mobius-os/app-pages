@@ -115,6 +115,16 @@ test('external scripts, data blocks, comments and templates are skipped', () => 
   ok('<template><script>return</script></template>')
 })
 
+test('scripts are reported in document order, nested or not, and templates stay skipped', () => {
+  const r = check(page('<div><p><script>return</script></p><template><script>return</script></template></div>\n' +
+    '<svg><g><script>return</script></g><foreignObject><div><script>return</script></div></foreignObject></svg>\n' +
+    '<script>return</script>'))
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  const lines = [...r.stdout.matchAll(/<script> at line (\d+):/g)].map((m) => Number(m[1]))
+  assert.deepEqual(lines, [1, 2, 2, 3], r.stdout)
+  assert.equal(r.stdout.match(/Illegal return/g).length, 4, r.stdout)
+})
+
 test('every script is checked, including nomodule', () => {
   refused('<script>ok()</script><script>return</script>', /Illegal return/)
   refused('<script nomodule>return</script>', /Illegal return/)
@@ -270,4 +280,35 @@ test('parse5 comes only from the one absolute host directory', () => {
     assert.equal(r.status, 2, rel + r.stdout + r.stderr)
     assert.match(r.stdout, /must be absolute/)
   }
+})
+
+test('a module check that does not finish exits 2, never pass or fail', () => {
+  // A preload swaps in a fake spawnSync result, so no real process is killed and
+  // nothing is exhausted; only the recipe's reading of the result is exercised.
+  const dir = tempDir()
+  const preload = path.join(dir, 'fake-spawn.cjs')
+  writeFileSync(preload, `const cp = require('node:child_process'), { syncBuiltinESMExports } = require('node:module')
+const fake = JSON.parse(process.env.FAKE_SPAWN_RESULT)
+cp.spawnSync = () => ({ stdout: '', stderr: '', ...fake, error: fake.error && new Error(fake.error) })
+syncBuiltinESMExports()
+`)
+  const run = (fake) => check(page('<script type="module">export {}</script>'),
+    { ...process.env, NODE_OPTIONS: `--require ${preload}`, FAKE_SPAWN_RESULT: JSON.stringify(fake) })
+  for (const [fake, why] of [
+    [{ status: null, signal: 'SIGKILL' }, /SIGKILL/],
+    [{ status: null, signal: 'SIGTERM', stderr: 'partial' }, /SIGTERM/],
+    [{ status: 134, signal: null }, /exit 134/],
+    [{ status: null, signal: null, error: 'spawnSync node ENOBUFS' }, /ENOBUFS/],
+  ]) {
+    const r = run(fake)
+    assert.equal(r.status, 2, JSON.stringify(fake) + r.stdout + r.stderr)
+    assert.match(r.stdout, /node --check did not finish .*; not fully checked/)
+    assert.match(r.stdout, why)
+  }
+  // The same seam still reports a real verdict: 1 is a syntax error, 0 a pass.
+  const bad = run({ status: 1, signal: null, stderr: 'SyntaxError: fake' })
+  assert.equal(bad.status, 1, bad.stdout + bad.stderr)
+  assert.match(bad.stdout, /SyntaxError: fake/)
+  const good = run({ status: 0, signal: null })
+  assert.equal(good.status, 0, good.stdout + good.stderr)
 })
