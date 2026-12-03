@@ -317,19 +317,22 @@ the app's Share sheet.
 ### Syntax-check inline JS before publishing
 
 Run this on `page.html`; a non-zero exit means a script has a parse error —
-fix it before publishing. It reads `<script>` elements with a real HTML parser
-and decides which ones run the way a browser does: no `src` attribute; `type`
-absent, empty, a JavaScript MIME type, or `module`. Data blocks (JSON-LD,
-import maps, `text/template`, even `text/javascript; charset=…` — browsers
-do not run a type with parameters, so it only warns), commented-out scripts,
-`<template>` content and text that only looks like a script (inside
-`<textarea>`, `<title>`, `<noscript>` or after `<plaintext>`) are skipped.
-A repeated attribute keeps its first value and `<script/>` still opens a
-script, as in browsers. Classic scripts are compiled as a browser compiles
-them, as a plain script: `module` or `require` are ordinary names, and a top-level
-`return` or `await` is an error. Do not swap in `node --check` on a `.js` or
-`.cjs` file — Node wraps that in CommonJS and gets both cases wrong. Modules
-are checked as ES modules.
+fix it before publishing. It is a best-effort authoring lint, not a browser
+emulator: it reads `<script>` elements with Python's HTML parser and follows
+the main browser rules for which inline scripts are code. It compiles inline
+scripts with no `src` whose `type` is absent, empty, a JavaScript MIME type
+or `module`. It skips data blocks (JSON-LD, import maps, `text/template`;
+`text/javascript; charset=…` only gets a warning, since browsers treat a type
+with parameters as data), commented-out scripts, `<template>` content and
+text that only looks like a script (inside `<textarea>`, `<title>`,
+`<noscript>` or after `<plaintext>`). It does not decide whether a script
+would actually run: a `nomodule` script is still checked, because older
+browsers run it, and a `<script>` left open at the end of the file is checked
+too, because it is an authoring mistake either way. Classic scripts compile as
+plain scripts, as in a browser: `module` or `require` are ordinary names, and
+a top-level `return` or `await` is an error. Do not swap in `node --check` on
+a `.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases
+wrong. Modules are checked as ES modules.
 
 ```bash
 python3 - page.html <<'PY'
@@ -385,7 +388,7 @@ class Scripts(HTMLParser):
         self.open = None
 
 p = Scripts(); p.feed(open(sys.argv[1], encoding="utf-8").read()); p.close()
-if p.open: p.finish()                 # an unclosed script runs to end of file
+if p.open: p.finish()                 # an unclosed script: still lint its text
 failed = False
 for k, line, body in p.found:
     if not body.strip(): continue

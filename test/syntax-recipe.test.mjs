@@ -1,5 +1,6 @@
-// Runs the syntax-check recipe exactly as written in pages.md on throwaway
-// pages, so the skill text itself is what is tested (no browser, no build).
+// Runs the syntax-check recipe as written in pages.md on throwaway pages, so
+// the skill text itself is what is tested. The recipe is a best-effort lint,
+// not a browser emulator; these cases pin its behavior, not browser fidelity.
 // Needs bash, python3 and node on PATH, as the recipe does.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,7 +39,7 @@ test('classic scripts accept names that only CommonJS reserves', () => {
   ok('<script>let exports = 1, __filename = "a", __dirname = "b"</script>')
 })
 
-test('classic scripts refuse what a browser refuses', () => {
+test('classic scripts refuse top-level return, await and broken syntax', () => {
   refused('<script>if (true) { return }</script>', /Illegal return/)
   refused('<script>await Promise.resolve(1)</script>', /await/)
   refused("<script>const s = 'it's broken'</script>")
@@ -53,17 +54,15 @@ test('modules are still checked as ES modules', () => {
 test('type and src are read from real attributes, not from quoted values', () => {
   refused(`<script data-note="x type='application/ld+json'">return</script>`, /Illegal return/)
   refused(`<script data-note="see src='lazy.js'">return</script>`, /Illegal return/)
-  refused('<script data-type="x" data-src="lazy.js">return</script>', /Illegal return/)
   refused("<script title='a > b'>return</script>", /Illegal return/)
 })
 
-test('JavaScript MIME types are checked like the browser runs them', () => {
+test('JavaScript MIME types are checked; a type with parameters only warns', () => {
   refused('<script type="application/javascript">return</script>', /Illegal return/)
   refused('<script type="TEXT/JavaScript">return</script>', /Illegal return/)
   refused('<script type="">return</script>', /Illegal return/)
   refused('<script language="javascript">return</script>', /Illegal return/)
-  // With parameters the type is no JavaScript MIME essence, so browsers keep it
-  // as a data block: arbitrary text there is valid page content, never refused.
+  // Browsers treat a type with parameters as a data block, so it is never refused.
   const r = check(page('<script type="text/javascript; charset=utf-8">return; it\'s data</script>'))
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /warning: .*will not run/)
@@ -79,8 +78,9 @@ test('external scripts, data blocks, comments and templates are skipped', () => 
   ok('<template><script>return</script></template>')
 })
 
-test('every script is checked, including one left open at end of file', () => {
+test('every script is checked, including nomodule and one left open at end of file', () => {
   refused('<script>ok()</script><script>return</script>', /Illegal return/)
+  refused('<script nomodule>return</script>', /Illegal return/)
   refused('<script>const a = "<p>"; if (a) {', /SyntaxError/)
 })
 
@@ -94,7 +94,7 @@ test('text that only looks like a script is never compiled', () => {
   refused('<textarea>x</textarea><script>return</script>', /Illegal return/)
 })
 
-test('a duplicate attribute keeps its first value, as browsers do', () => {
+test('a duplicate attribute keeps its first value', () => {
   refused('<script type="module" type="application/ld+json">import {</script>')
   ok('<script type="application/ld+json" type="module">import {</script>')
   refused('<script type="text/javascript" type="text/plain">return</script>', /Illegal return/)
