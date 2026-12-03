@@ -7,7 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -177,6 +177,33 @@ test('the parser is the HTML one, so SVG scripts may close themselves', () => {
   refused('<script/>', /never closed/)
 })
 
+test('a slash closes an SVG script only when the tokenizer says so', () => {
+  // Paired on the same tag: a quoted or spaced value leaves "/>" self-closing; an
+  // unquoted value ending in "/" swallows the slash, so the script stays open.
+  const never = /never closed by <\/script>/
+  ok('<svg><script a="b"/>')                          // empty body, end of file
+  refused('<svg><script a=b/>', never)
+  ok('<svg><script a=b />')
+  ok("<svg><script a='/'/>")
+  refused('<svg><script a=/>', never)
+  ok('<svg><script a=b/ />')                          // value "b/", then a real self-close
+  refused('<svg><script a=b/ >', never)
+  ok('<svg><script a="x" a="b"/>')
+  refused('<svg><script a="x" a=b/>', never)         // a dropped duplicate still owns its slash
+  // Truncated bodies: the open script is cut off by end of file or by </svg>.
+  ok('<svg><script a="b"/>return')
+  refused('<svg><script a=b/>return', never)
+  ok('<svg><script a="b"/></svg><p>x</p>')
+  refused('<svg><script a=b/></svg><p>x</p>', never)
+  // Closed by </script>, so the body is compiled only when the tag did not close itself.
+  ok('<svg><script a="b"/>return</script></svg>')
+  refused('<svg><script a=b/>return</script></svg>', /Illegal return/)
+  ok('<svg><script a=b/></script></svg>')
+  // In HTML the slash never closes a script, quoted or not.
+  refused('<script a="b"/>return</script>', /Illegal return/)
+  refused('<script a=b/>return</script>', /Illegal return/)
+})
+
 test('SVG scripts are checked like HTML ones, with href for src', () => {
   refused('<svg><script>return</script></svg>', /Illegal return/)
   refused('<svg><script type="text/javascript">return</script></svg>', /Illegal return/)
@@ -212,6 +239,18 @@ test('checking never runs page code', () => {
     assert.equal(r.status, 0, `${html}\n${r.stdout}${r.stderr}`)
     assert.equal(existsSync(path.join(r.dir, 'ran')), false, html)
   }
+})
+
+test('a page that cannot be read exits 2, not 1', () => {
+  const run = (dir) => spawnSync('bash', ['-c', RECIPE], { cwd: dir, encoding: 'utf8' })
+  const absent = run(tempDir())
+  assert.equal(absent.status, 2, absent.stdout + absent.stderr)
+  assert.match(absent.stdout, /cannot read page\.html: .*ENOENT.*; nothing checked/)
+  const dir = tempDir()
+  mkdirSync(path.join(dir, 'page.html'))
+  const folder = run(dir)
+  assert.equal(folder.status, 2, folder.stdout + folder.stderr)
+  assert.match(folder.stdout, /cannot read page\.html: .*EISDIR.*; nothing checked/)
 })
 
 test('parse5 comes only from the one absolute host directory', () => {

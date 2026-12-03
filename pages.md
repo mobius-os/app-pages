@@ -316,38 +316,43 @@ the app's Share sheet.
 
 ### Syntax-check inline JS before publishing
 
-Run this on `page.html`; exit 1 means a script will not parse — fix it before
-publishing. It is a best-effort authoring lint, not a browser emulator. It
-builds the page's tree with parse5, the spec-conformant HTML parser that ships
-with the Möbius shell, which only parses: no page script runs and nothing
-loads. So the tree matches a browser's, namespaces included: text inside
-`<textarea>`, `<title>`, `<noscript>` or after `<plaintext>`, comments and
-`<template>` content hold no scripts; `<svg><script/>` closes itself (an HTML
-`<script/>` does not); `<foreignObject>` content is HTML again; and a MathML
-`<script>` is not a script. It compiles inline HTML and SVG scripts (no `src`,
-or for SVG no `href`) whose `type` is absent, exactly empty, a JavaScript MIME
-type or `module` (case-insensitive; only MIME matching ignores outer ASCII whitespace);
-with no `type`, a non-empty `language` such as `javascript` names the MIME type
-`text/<language>`. A `type` of only spaces is data, not code. Data blocks (JSON-LD, import maps, `text/template`) are skipped, and
-`text/javascript; charset=…` only gets a warning, since browsers treat a type
-with parameters as data. A `nomodule` script is still checked, because older
-browsers run it. A `<script>` the file leaves open is refused outright, as is
-an SVG script that markup cut short (in SVG, write `<` as `&lt;` or wrap code
-in `<![CDATA[ … ]]>`). Each body goes to the JavaScript parser exactly as the
-browser would run it, even a blank one, so only JavaScript decides what is
-whitespace. Classic scripts are only compiled, never run, with Node's `vm`, as
-plain scripts as in a browser: `module` or `require` are ordinary names, and a
-top-level `return` or `await` is an error. Do not swap in `node --check` on a
-`.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases wrong.
-Modules go to `node --check` as ES modules on stdin, with no temp files.
+Run this on `page.html`. Exit 0 means every script parsed, 1 means one will
+not — fix it before publishing — and 2 means nothing was checked (the page
+could not be read, or the parser could not be loaded or run), which is not a
+pass. It is a best-effort authoring lint, not a browser emulator.
 
-parse5 is not a package of this app, and the recipe never looks for it near the
-page: not in the page's folder, the current directory or their parents. It
-loads parse5 from exactly one host directory, the shell's
-`/app/shell-src/node_modules`, or the absolute path in
-`$MOBIUS_FRONTEND_NODE_MODULES` when the operator's environment sets one (as CI
-does). A relative path there, or a host directory without parse5, exits 2: the
-check did not run, which is not the same as a pass (0) or a broken script (1).
+- **Which scripts.** parse5, the spec-conformant HTML parser that ships with
+  the Möbius shell, builds the page's tree as a browser would, namespaces
+  included. Text in `<textarea>`, `<title>`, `<noscript>`, after
+  `<plaintext>`, in comments and in `<template>` content holds no scripts;
+  `<foreignObject>` content is HTML again; a MathML `<script>` is not a script.
+- **Which are JavaScript.** Inline HTML and SVG scripts (no `src`; in SVG no
+  `href`) whose `type` is absent, exactly empty, a JavaScript MIME type or
+  `module`, case-insensitive. Only MIME matching ignores outer ASCII
+  whitespace, so a `type` of only spaces is data. With no `type`, a non-empty
+  `language` such as `javascript` names `text/<language>`. Data blocks
+  (JSON-LD, import maps, `text/template`) are skipped;
+  `text/javascript; charset=…` only warns, since browsers treat a type with
+  parameters as data. `nomodule` scripts are checked: older browsers run them.
+- **Closed or not.** A script runs only at its `</script>`, or in SVG at its own
+  `/>` (an HTML `<script/>` stays open). Whether a tag closed itself is read
+  from parse5's tokenizer, not the text, because in `<script a=b/>` the slash
+  belongs to the unquoted value. A script the file leaves open, or that markup
+  cuts short in SVG, is refused (in SVG, write `<` as `&lt;` or wrap code in
+  `<![CDATA[ … ]]>`).
+- **How they are parsed.** Each body goes to the JavaScript parser exactly as
+  written, even a blank one, so only JavaScript decides what is whitespace.
+  Nothing is run. Classic scripts are compiled with Node's `vm` as plain
+  scripts, as in a browser: `module` or `require` are ordinary names, and a
+  top-level `return` or `await` is an error. Do not swap in `node --check` on a
+  `.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases wrong.
+  Modules go to `node --check` as ES modules on stdin, with no temp files.
+- **Where parse5 comes from.** It is not a package of this app, and the recipe
+  never looks for it near the page (its folder, the current directory or their
+  parents). It loads parse5 from exactly one host directory: the shell's
+  `/app/shell-src/node_modules`, or the absolute path in
+  `$MOBIUS_FRONTEND_NODE_MODULES` when the operator's environment sets one (as
+  CI does). A relative path there, or a directory without parse5, exits 2.
 
 ```bash
 node --input-type=module - page.html <<'JS'
@@ -386,18 +391,31 @@ function kind(el) {                     // the HTML spec's script-type rules
   return []                             // importmap, JSON-LD, templates: data, not code
 }
 
-const html = readFileSync(process.argv[2], 'utf8')
+let html
+try { html = readFileSync(process.argv[2], 'utf8') } catch (e) { console.log(`cannot read ${process.argv[2]}: ${e.message}; nothing checked`); process.exit(2) }
 const scripts = []
 ;(function walk(node) {                 // <template> content sits outside childNodes, so it is skipped
   if (node.tagName === 'script' && (node.namespaceURI === HTML || node.namespaceURI === SVG)) scripts.push(node)
   for (const child of node.childNodes ?? []) walk(child)
 })(parse5.parse(html, { sourceCodeLocationInfo: true }))
 
+// Whether a start tag closed itself is the tokenizer's call, not the text's: in
+// <script a=b/> the slash belongs to the unquoted value. So the tag's exact
+// source goes back through parse5's own tokenizer, which reports selfClosing.
+const noop = () => {}
+function selfClosing(tag) {
+  let closed = false
+  new parse5.Tokenizer({}, { onStartTag: (t) => { closed = t.selfClosing }, onEndTag: noop, onComment: noop,
+    onDoctype: noop, onEof: noop, onCharacter: noop, onNullCharacter: noop, onWhitespaceCharacter: noop }).write(tag, true)
+  return closed
+}
+
 let failed = false
 for (const el of scripts) {
   const { startTag, endTag, startLine: line } = el.sourceCodeLocation
-  const selfClosed = el.namespaceURI === SVG && html.slice(startTag.startOffset, startTag.endOffset).endsWith('/>')
-  if (!endTag && !selfClosed) {         // browsers never run a script cut off by the end of file
+  // Browsers run a script only at its </script>, or an SVG one at its own "/>";
+  // one cut off by the end of file or by an enclosing </svg> never runs.
+  if (!endTag && !(el.namespaceURI === SVG && selfClosing(html.slice(startTag.startOffset, startTag.endOffset)))) {
     failed = true
     console.log(`<script> at line ${line}: never closed by </script>` +
       (el.namespaceURI === SVG ? '; in SVG, write < as &lt; or wrap the code in <![CDATA[ ]]>' : ''))
@@ -413,7 +431,8 @@ for (const el of scripts) {
     try { new vm.Script(body, { filename: 'script' }) } catch (e) { error = e.stack || String(e) }
   } else {
     const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: body, encoding: 'utf8' })
-    if (r.status !== 0) error = r.stderr || String(r.error)
+    if (r.error) { console.log(`node --check could not run: ${r.error.message}; not fully checked`); process.exit(2) }
+    if (r.status !== 0) error = r.stderr || `node --check stopped: ${r.status ?? r.signal}`
   }
   if (error) { failed = true; console.log(`<script> at line ${line}:\n${error}`) }
 }
