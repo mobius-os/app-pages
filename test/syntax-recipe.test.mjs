@@ -68,6 +68,9 @@ test('JavaScript MIME types are checked; a type with parameters only warns', () 
   const r = check(page('<script type="text/javascript; charset=utf-8">return; it\'s data</script>'))
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, /warning: .*will not run/)
+  const data = check(page('<script type="\u00a0text/javascript">return</script>'))
+  assert.equal(data.status, 0)
+  assert.doesNotMatch(data.stdout, /warning:/)
 })
 
 test('type and language follow the spec: exact empty, trimmed type, untrimmed language', () => {

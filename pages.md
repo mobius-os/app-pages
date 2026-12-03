@@ -381,7 +381,8 @@ function kind(el) {                     // the HTML spec's script-type rules
   const t = ('type' in a ? a.type.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '') : `text/${a.language}`).toLowerCase()
   if (JS_MIME.has(t)) return ['classic']
   if (a.type?.toLowerCase() === 'module') return ['module']
-  if (JS_MIME.has(t.split(';')[0].trim())) return [null, `type=${JSON.stringify(t)} has parameters, so browsers will not run this script`]
+  const semi = t.indexOf(';')
+  if (semi >= 0 && JS_MIME.has(t.slice(0, semi).replace(/[ \t\n\f\r]+$/g, ''))) return [null, `type=${JSON.stringify(t)} has parameters, so browsers will not run this script`]
   return []                             // importmap, JSON-LD, templates: data, not code
 }
 
