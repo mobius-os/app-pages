@@ -77,7 +77,14 @@ test('pages skill keeps its publish guards and tells a collision to merge', asyn
   assert.match(skill, /\[ "\$CUR" != "\$BASE" \]/)
   assert.match(skill, /another chat published from v\$BASE; re-read v\$NEXT, merge, retry/)
   assert.doesNotMatch(skill, /retry with the next number/)
-  assert.match(skill, /node", "--check"/)
+  // The syntax-check recipe's behavior is exercised in syntax-recipe.test.mjs.
+  // Its parser comes from one absolute host directory, never one near the page.
+  const recipe = skill.slice(skill.indexOf('### Syntax-check inline JS')).match(/```bash\n([\s\S]*?)\n```/)[1]
+  assert.match(recipe, /process\.env\.MOBIUS_FRONTEND_NODE_MODULES \|\| '\/app\/shell-src\/node_modules'/)
+  assert.match(recipe, /if \(!isAbsolute\(root\)\)/)
+  assert.doesNotMatch(recipe, /createRequire|resolve\(|'node_modules'|process\.cwd/)
+  // Only exit 1 from node --check is a verdict; anything unfinished is status 2.
+  assert.match(recipe, /r\.error \|\| r\.signal \|\| \(r\.status !== 0 && r\.status !== 1\)/)
 })
 
 test('storage bridge identifies only the mounted opaque preview frame', async () => {

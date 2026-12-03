@@ -316,31 +316,153 @@ the app's Share sheet.
 
 ### Syntax-check inline JS before publishing
 
-Run this on `page.html`; a non-zero exit means a script has a parse error —
-fix it before publishing. It checks only inline JavaScript (no `src`, type
-absent, `text/javascript` or `module`) and skips JSON-LD, import maps and
-templates.
+Run this on `page.html`. Exit 0 means every script parsed, 1 means one will
+not — fix it before publishing — and 2 means the page was not fully checked (it
+could not be read, the parser could not be loaded, it is a frameset document,
+or a module's `node --check` failed to start, was killed by a signal or exited
+with anything but 0 or 1), which is not a pass. It is a best-effort authoring
+lint, not a browser emulator.
+
+- **Which scripts.** parse5, the spec-conformant HTML parser that ships with
+  the Möbius shell, builds the page's tree as a browser would, namespaces
+  included. Text in `<textarea>`, `<title>`, `<noscript>`, after
+  `<plaintext>`, in comments and in `<template>` content holds no scripts;
+  `<foreignObject>` content is HTML again; a MathML `<script>` is not a script.
+- **Not frameset pages.** When a `<frameset>` replaces the body, the parser
+  drops the body and any script that already ran in it, so the final tree
+  cannot show every script. A page whose tree holds an HTML `<frameset>` exits
+  2 with nothing checked. Only the parsed element counts: the word in a
+  comment, text or attribute, an SVG `<frameset>`, or a `<frameset>` the parser
+  ignores (after body content) does not.
+- **Which are JavaScript.** Inline HTML and SVG scripts (no `src`; in SVG no
+  `href`) whose `type` is absent, exactly empty, a JavaScript MIME type or
+  `module`, case-insensitive. Only MIME matching ignores outer ASCII
+  whitespace, so a `type` of only spaces is data. With no `type`, a non-empty
+  `language` such as `javascript` names `text/<language>`. Data blocks
+  (JSON-LD, import maps, `text/template`) are skipped;
+  `text/javascript; charset=…` only warns, since browsers treat a type with
+  parameters as data. `nomodule` scripts are checked: older browsers run them.
+- **Closed or not.** A script runs only at its `</script>`, or in SVG at its own
+  `/>` (an HTML `<script/>` stays open). Whether a tag closed itself is read
+  from parse5's tokenizer, not the text, because in `<script a=b/>` the slash
+  belongs to the unquoted value. A script the file leaves open, or that markup
+  cuts short in SVG, is refused (in SVG, write `<` as `&lt;` or wrap code in
+  `<![CDATA[ … ]]>`).
+- **How they are parsed.** Each body goes to the JavaScript parser exactly as
+  written, even a blank one, so only JavaScript decides what is whitespace.
+  Nothing is run. Classic scripts are compiled with Node's `vm` as plain
+  scripts, as in a browser: `module` or `require` are ordinary names, and a
+  top-level `return` or `await` is an error. Do not swap in `node --check` on a
+  `.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases wrong.
+  Modules go to `node --check` as ES modules on stdin, with no temp files.
+- **Where parse5 comes from.** It is not a package of this app, and the recipe
+  never looks for it near the page (its folder, the current directory or their
+  parents). It loads parse5 from exactly one host directory: the shell's
+  `/app/shell-src/node_modules`, or the absolute path in
+  `$MOBIUS_FRONTEND_NODE_MODULES` when the operator's environment sets one (as
+  CI does). A relative path there, or a directory without parse5, exits 2.
 
 ```bash
-python3 - page.html <<'PY'
-import os, re, subprocess, sys, tempfile
-html = open(sys.argv[1], encoding="utf-8").read()
-failed = False
-for attrs, body in re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.S | re.I):
-    m = re.search(r"type\s*=\s*[\"']?([^\"'\s>]+)", attrs, re.I)
-    kind = m.group(1).lower() if m else "text/javascript"
-    if "src=" in attrs.lower() or not body.strip() or kind not in ("text/javascript", "module"):
-        continue
-    ext = ".mjs" if kind == "module" else ".cjs"
-    with tempfile.NamedTemporaryFile("w", suffix=ext, delete=False) as f:
-        f.write(body)
-    r = subprocess.run(["node", "--check", f.name], capture_output=True, text=True)
-    os.unlink(f.name)
-    if r.returncode:
-        failed = True
-        print(r.stderr)
-sys.exit(1 if failed else 0)
-PY
+node --input-type=module - page.html <<'JS'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import vm from 'node:vm'
+
+// One absolute host directory, never one near the page: no cwd, no parents.
+const root = process.env.MOBIUS_FRONTEND_NODE_MODULES || '/app/shell-src/node_modules'
+if (!isAbsolute(root)) { console.log(`MOBIUS_FRONTEND_NODE_MODULES must be absolute, not ${JSON.stringify(root)}; nothing checked`); process.exit(2) }
+let parse5
+try {
+  const meta = JSON.parse(readFileSync(join(root, 'parse5', 'package.json'), 'utf8'))
+  parse5 = await import(pathToFileURL(join(root, 'parse5', meta.exports?.import ?? meta.module)).href)
+} catch {}
+if (!parse5?.parse) { console.log(`parse5 not found in ${root}; nothing checked`); process.exit(2) }
+
+const HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg'
+const JS_MIME = new Set(['application/ecmascript', 'application/javascript', 'application/x-ecmascript',
+  'application/x-javascript', 'text/ecmascript', 'text/javascript', 'text/jscript', 'text/livescript',
+  'text/x-ecmascript', 'text/x-javascript', ...[0, 1, 2, 3, 4, 5].map((n) => `text/javascript1.${n}`)])
+
+function kind(el) {                     // the HTML spec's script-type rules
+  const a = Object.fromEntries(el.attrs.map((x) => [x.name, x.value]))  // parse5 keeps a duplicate's first value
+  if (el.namespaceURI === HTML ? 'src' in a : 'href' in a) return []  // external: the inline text never runs
+  // Only an exactly empty type, or no type and no (or an empty) language, means JavaScript.
+  if ('type' in a ? a.type === '' : !a.language) return ['classic']
+  // Otherwise type loses ASCII whitespace at its ends (so " " is data); language is used as written.
+  const t = ('type' in a ? a.type.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '') : `text/${a.language}`).toLowerCase()
+  if (JS_MIME.has(t)) return ['classic']
+  if (a.type?.toLowerCase() === 'module') return ['module']
+  const semi = t.indexOf(';')
+  if (semi >= 0 && JS_MIME.has(t.slice(0, semi).replace(/[ \t\n\f\r]+$/g, ''))) return [null, `type=${JSON.stringify(t)} has parameters, so browsers will not run this script`]
+  return []                             // importmap, JSON-LD, templates: data, not code
+}
+
+let html
+try { html = readFileSync(process.argv[2], 'utf8') } catch (e) { console.log(`cannot read ${process.argv[2]}: ${e.message}; nothing checked`); process.exit(2) }
+// An explicit stack, not recursion, so any nesting depth is walked; children are
+// pushed last-first, one at a time, so scripts come out in document order.
+// <template> content sits outside childNodes, so it is skipped.
+const scripts = [], stack = [parse5.parse(html, { sourceCodeLocationInfo: true })]
+let frameset = null
+while (stack.length) {
+  const node = stack.pop(), kids = node.childNodes ?? []
+  if (node.tagName === 'script' && (node.namespaceURI === HTML || node.namespaceURI === SVG)) scripts.push(node)
+  if (node.tagName === 'frameset' && node.namespaceURI === HTML) frameset ??= node
+  for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i])
+}
+// A frameset that replaced the body took the body's scripts out of the final
+// tree, though a browser may already have run them; so such a page is unchecked.
+if (frameset) {
+  console.log(`<frameset> at line ${frameset.sourceCodeLocation.startLine}: frameset pages are not supported; nothing checked`)
+  process.exit(2)
+}
+
+// Whether a start tag closed itself is the tokenizer's call, not the text's: in
+// <script a=b/> the slash belongs to the unquoted value. So the tag's exact
+// source goes back through parse5's own tokenizer, which reports selfClosing.
+const noop = () => {}
+function selfClosing(tag) {
+  let closed = false
+  new parse5.Tokenizer({}, { onStartTag: (t) => { closed = t.selfClosing }, onEndTag: noop, onComment: noop,
+    onDoctype: noop, onEof: noop, onCharacter: noop, onNullCharacter: noop, onWhitespaceCharacter: noop }).write(tag, true)
+  return closed
+}
+
+let failed = false
+for (const el of scripts) {
+  const { startTag, endTag, startLine: line } = el.sourceCodeLocation
+  // Browsers run a script only at its </script>, or an SVG one at its own "/>";
+  // one cut off by the end of file or by an enclosing </svg> never runs.
+  if (!endTag && !(el.namespaceURI === SVG && selfClosing(html.slice(startTag.startOffset, startTag.endOffset)))) {
+    failed = true
+    console.log(`<script> at line ${line}: never closed by </script>` +
+      (el.namespaceURI === SVG ? '; in SVG, write < as &lt; or wrap the code in <![CDATA[ ]]>' : ''))
+    continue
+  }
+  const [k, warning] = kind(el)
+  if (warning) console.log(`line ${line}: warning: ${warning}`)
+  if (!k) continue
+  // What the browser runs: the script's own text children, as written; no trimming.
+  const body = el.childNodes.filter((c) => c.nodeName === '#text').map((c) => c.value).join('')
+  let error = ''
+  if (k === 'classic') {
+    try { new vm.Script(body, { filename: 'script' }) } catch (e) { error = e.stack || String(e) }
+  } else {
+    const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: body, encoding: 'utf8' })
+    // Only exit 1 is a syntax verdict; failing to start, a signal or any other
+    // status means the module was not fully checked, which is not a pass or a fail.
+    if (r.error || r.signal || (r.status !== 0 && r.status !== 1)) {
+      console.log(`<script type=module> at line ${line}: node --check did not finish (${r.error?.message ?? r.signal ?? `exit ${r.status}`}); not fully checked`)
+      process.exit(2)
+    }
+    if (r.status === 1) error = r.stderr || 'node --check reported a syntax error'
+  }
+  if (error) { failed = true; console.log(`<script> at line ${line}:\n${error}`) }
+}
+process.exit(failed ? 1 : 0)
+JS
 ```
 
 ### Documents and reports
