@@ -316,92 +316,98 @@ the app's Share sheet.
 
 ### Syntax-check inline JS before publishing
 
-Run this on `page.html`; a non-zero exit means a script has a parse error —
-fix it before publishing. It is a best-effort authoring lint, not a browser
-emulator: it reads `<script>` elements with Python's HTML parser and follows
-the main browser rules for which inline scripts are code. It compiles inline
-scripts with no `src` whose `type` is absent, empty, a JavaScript MIME type
-or `module`. It skips data blocks (JSON-LD, import maps, `text/template`;
+Run this on `page.html`; exit 1 means a script will not parse — fix it before
+publishing. It is a best-effort authoring lint, not a browser emulator. It
+builds the page's tree with parse5, the spec-conformant HTML parser that ships
+with the Möbius shell, which only parses: no page script runs and nothing
+loads. So the tree matches a browser's, namespaces included: text inside
+`<textarea>`, `<title>`, `<noscript>` or after `<plaintext>`, comments and
+`<template>` content hold no scripts; `<svg><script/>` closes itself (an HTML
+`<script/>` does not); `<foreignObject>` content is HTML again; and a MathML
+`<script>` is not a script. It compiles inline HTML and SVG scripts (no `src`,
+or for SVG no `href`) whose `type` is absent, empty, a JavaScript MIME type or
+`module`; data blocks (JSON-LD, import maps, `text/template`) are skipped, and
 `text/javascript; charset=…` only gets a warning, since browsers treat a type
-with parameters as data), commented-out scripts, `<template>` content and
-text that only looks like a script (inside `<textarea>`, `<title>`,
-`<noscript>` or after `<plaintext>`). It does not decide whether a script
-would actually run: a `nomodule` script is still checked, because older
-browsers run it. A `<script>` left open at the end of the file is refused
-outright: browsers never run it, and parsers differ on what text it holds.
-Every script body goes to the JavaScript parser as written, even a blank one,
-so only JavaScript decides what counts as whitespace. Classic scripts compile as
-plain scripts, as in a browser: `module` or `require` are ordinary names, and
-a top-level `return` or `await` is an error. Do not swap in `node --check` on
-a `.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases
-wrong. Modules are checked as ES modules.
+with parameters as data. A `nomodule` script is still checked, because older
+browsers run it. A `<script>` the file leaves open is refused outright, as is
+an SVG script that markup cut short (in SVG, write `<` as `&lt;` or wrap code
+in `<![CDATA[ … ]]>`). Each body goes to the JavaScript parser exactly as the
+browser would run it, even a blank one, so only JavaScript decides what is
+whitespace. Classic scripts are only compiled, never run, with Node's `vm`, as
+plain scripts as in a browser: `module` or `require` are ordinary names, and a
+top-level `return` or `await` is an error. Do not swap in `node --check` on a
+`.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases wrong.
+Modules go to `node --check` as ES modules on stdin, with no temp files.
+
+parse5 is not a package of this app: the recipe finds it in
+`$MOBIUS_FRONTEND_NODE_MODULES`, the shell's own `/app/shell-src/node_modules`,
+or `./node_modules`, and exits 2 if none has it.
 
 ```bash
-python3 - page.html <<'PY'
-import subprocess, sys
-from html.parser import HTMLParser
-CLASSIC = ["node", "-e", 'try { new (require("vm").Script)(require("fs").readFileSync(0, "utf8"),'
-           ' { filename: "script" }) } catch (e) { console.error(e.stack || String(e)); process.exit(1) }']
-MODULE = ["node", "--input-type=module", "--check"]  # source from stdin: no temp files
-JS_MIME = {"application/ecmascript", "application/javascript", "application/x-ecmascript",
-           "application/x-javascript", "text/ecmascript", "text/javascript", "text/jscript",
-           "text/livescript", "text/x-ecmascript", "text/x-javascript",
-           *(f"text/javascript1.{n}" for n in range(6))}
+node --input-type=module - page.html <<'JS'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import vm from 'node:vm'
 
-def kind(attrs):                      # the HTML spec's script-type rules
-    a = {}
-    for k, v in attrs: a.setdefault(k.lower(), v or "")  # a duplicate attribute: the first wins
-    if "src" in a: return None, None  # external: the inline text never runs
-    if "type" in a: t = a["type"].strip(" \t\n\f\r").lower()
-    elif a.get("language"): t = "text/" + a["language"].lower()
-    else: t = ""
-    if t == "" or t in JS_MIME: return "classic", None
-    if t == "module": return "module", None
-    if t.split(";")[0].strip() in JS_MIME:  # browsers treat this as data: never compiled
-        return None, f"type={t!r} has parameters, so browsers will not run this script"
-    return None, None                 # importmap, JSON-LD, templates: data, not code
+let parse5
+for (const dir of [process.env.MOBIUS_FRONTEND_NODE_MODULES, '/app/shell-src/node_modules', 'node_modules']) {
+  if (parse5 || !dir) continue
+  try { parse5 = await import(pathToFileURL(createRequire(resolve(dir, 'x.js')).resolve('parse5')).href) } catch {}
+}
+if (!parse5) { console.log('parse5 not found; set MOBIUS_FRONTEND_NODE_MODULES to a node_modules that has it'); process.exit(2) }
 
-class Scripts(HTMLParser):
-    # Elements whose content is text, never markup, in a scripting browser: a
-    # <script> written inside <textarea>, <title> or <noscript> is not a script.
-    CDATA_CONTENT_ELEMENTS = ("script", "style", "xmp", "iframe", "noembed", "noframes",
-                              "noscript", "textarea", "title")
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.found, self.open, self.template, self.stopped = [], None, 0, False
-    def handle_startendtag(self, tag, attrs):     # browsers ignore "/>" on these,
-        self.handle_starttag(tag, attrs)           # so <script/>x still opens a script
-        if tag in self.CDATA_CONTENT_ELEMENTS: self.set_cdata_mode(tag)
-        elif tag not in ("template", "plaintext"): self.handle_endtag(tag)
-    def handle_starttag(self, tag, attrs):
-        if self.stopped: return
-        if tag == "plaintext": self.stopped = True  # the rest of the file is text
-        elif tag == "template": self.template += 1
-        elif tag == "script": self.open = (kind(attrs), self.getpos()[0], [])
-    def handle_endtag(self, tag):
-        if tag == "template": self.template = max(0, self.template - 1)
-        elif tag == "script" and self.open: self.finish()
-    def handle_data(self, data):
-        if self.open: self.open[2].append(data)
-    def finish(self):
-        (k, warning), line, parts = self.open
-        if warning and not self.template: print(f"line {line}: warning: {warning}")
-        if k and not self.template: self.found.append((k, line, "".join(parts)))
-        self.open = None
+const HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg'
+const JS_MIME = new Set(['application/ecmascript', 'application/javascript', 'application/x-ecmascript',
+  'application/x-javascript', 'text/ecmascript', 'text/javascript', 'text/jscript', 'text/livescript',
+  'text/x-ecmascript', 'text/x-javascript', ...[0, 1, 2, 3, 4, 5].map((n) => `text/javascript1.${n}`)])
 
-p = Scripts(); p.feed(open(sys.argv[1], encoding="utf-8").read()); p.close()
-failed = False
-if p.open:                            # browsers never run a script cut off by the end of file
-    failed = True
-    print(f"<script> at line {p.open[1]}: never closed; add </script>")
-for k, line, body in p.found:         # no strip(): JavaScript, not Python, defines whitespace
-    r = subprocess.run(MODULE if k == "module" else CLASSIC, input=body,
-                       capture_output=True, encoding="utf-8", errors="replace")
-    if r.returncode:
-        failed = True
-        print(f"<script> at line {line}:\n{r.stderr}")
-sys.exit(1 if failed else 0)
-PY
+function kind(el) {                     // the HTML spec's script-type rules
+  const a = Object.fromEntries(el.attrs.map((x) => [x.name, x.value]))  // parse5 keeps a duplicate's first value
+  if (el.namespaceURI === HTML ? 'src' in a : 'href' in a) return []  // external: the inline text never runs
+  const t = 'type' in a ? a.type.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '').toLowerCase()
+    : a.language ? `text/${a.language.toLowerCase()}` : ''
+  if (t === '' || JS_MIME.has(t)) return ['classic']
+  if (t === 'module') return ['module']
+  if (JS_MIME.has(t.split(';')[0].trim())) return [null, `type=${JSON.stringify(t)} has parameters, so browsers will not run this script`]
+  return []                             // importmap, JSON-LD, templates: data, not code
+}
+
+const html = readFileSync(process.argv[2], 'utf8')
+const scripts = []
+;(function walk(node) {                 // <template> content sits outside childNodes, so it is skipped
+  if (node.tagName === 'script' && (node.namespaceURI === HTML || node.namespaceURI === SVG)) scripts.push(node)
+  for (const child of node.childNodes ?? []) walk(child)
+})(parse5.parse(html, { sourceCodeLocationInfo: true }))
+
+let failed = false
+for (const el of scripts) {
+  const { startTag, endTag, startLine: line } = el.sourceCodeLocation
+  const selfClosed = el.namespaceURI === SVG && html.slice(startTag.startOffset, startTag.endOffset).endsWith('/>')
+  if (!endTag && !selfClosed) {         // browsers never run a script cut off by the end of file
+    failed = true
+    console.log(`<script> at line ${line}: never closed by </script>` +
+      (el.namespaceURI === SVG ? '; in SVG, write < as &lt; or wrap the code in <![CDATA[ ]]>' : ''))
+    continue
+  }
+  const [k, warning] = kind(el)
+  if (warning) console.log(`line ${line}: warning: ${warning}`)
+  if (!k) continue
+  // What the browser runs: the script's own text children, as written; no trimming.
+  const body = el.childNodes.filter((c) => c.nodeName === '#text').map((c) => c.value).join('')
+  let error = ''
+  if (k === 'classic') {
+    try { new vm.Script(body, { filename: 'script' }) } catch (e) { error = e.stack || String(e) }
+  } else {
+    const r = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: body, encoding: 'utf8' })
+    if (r.status !== 0) error = r.stderr || String(r.error)
+  }
+  if (error) { failed = true; console.log(`<script> at line ${line}:\n${error}`) }
+}
+process.exit(failed ? 1 : 0)
+JS
 ```
 
 ### Documents and reports

@@ -1,11 +1,12 @@
 // Runs the syntax-check recipe as written in pages.md on throwaway pages, so
 // the skill text itself is what is tested. The recipe is a best-effort lint,
 // not a browser emulator; these cases pin its behavior, not browser fidelity.
-// Needs bash, python3 and node on PATH, as the recipe does.
+// Needs bash and node on PATH, and parse5 from MOBIUS_FRONTEND_NODE_MODULES
+// (as in CI) or the shell's /app/shell-src/node_modules, as the recipe does.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -23,7 +24,7 @@ function check(html) {
   const dir = mkdtempSync(path.join(tmpdir(), 'pages-syntax-'))
   dirs.push(dir)
   writeFileSync(path.join(dir, 'page.html'), html)
-  return spawnSync('bash', ['-c', RECIPE], { cwd: dir, encoding: 'utf8' })
+  return { dir, ...spawnSync('bash', ['-c', RECIPE], { cwd: dir, encoding: 'utf8' }) }
 }
 const page = (body) => `<!doctype html><meta charset="utf-8"><p>x</p>${body}`
 const ok = (html) => { const r = check(page(html)); assert.equal(r.status, 0, `${html}\n${r.stdout}${r.stderr}`) }
@@ -84,8 +85,7 @@ test('every script is checked, including nomodule', () => {
 })
 
 test('a script left open at end of file is refused, whatever it holds', () => {
-  // Browsers never run it, and Python versions differ on whether its text is
-  // reported, so the recipe refuses it without compiling anything.
+  // Browsers never run it, so the recipe refuses it without compiling anything.
   const never = /line \d+: never closed/
   refused('<script>const a = "<p>"; if (a) {', never)
   refused('<script>ok()', never)
@@ -95,10 +95,10 @@ test('a script left open at end of file is refused, whatever it holds', () => {
   refused('<script/>ok()', never)
 })
 
-test('JavaScript, not Python, decides what is whitespace', () => {
+test('JavaScript alone decides what is whitespace', () => {
   ok('<script></script>')
   ok('<script> \t\n\u00a0\ufeff\u2028</script>')
-  // Python's str.strip() drops these; JavaScript does not treat them as space.
+  // Python's str.strip() and similar trims drop these; JavaScript does not treat them as space.
   refused('<script>\u0085</script>')
   refused('<script>\u001c</script>')
   refused('<script type="module">\u0085</script>')
@@ -130,4 +130,50 @@ test('a self-closing script still opens a script element', () => {
   refused('<script/>return</script>', /Illegal return/)
   refused('<script />return', /never closed/)
   ok('<script/>ok()</script><p>after</p>')
+})
+
+test('the parser is the HTML one, so SVG scripts may close themselves', () => {
+  // Paired: "/>" is ignored on an HTML script but closes an SVG one.
+  ok('<svg><script/></svg><p>after</p>')
+  ok('<svg><script /><circle r="1"/></svg>')
+  refused('<svg><script/></svg><script>return</script>', /Illegal return/)
+  refused('<script/>return</script><svg><script/></svg>', /Illegal return/)
+  refused('<script/>', /never closed/)
+})
+
+test('SVG scripts are checked like HTML ones, with href for src', () => {
+  refused('<svg><script>return</script></svg>', /Illegal return/)
+  refused('<svg><script type="text/javascript">return</script></svg>', /Illegal return/)
+  ok('<svg><script type="application/ld+json">return</script></svg>')
+  ok('<svg><script href="a.js">return</script></svg>')
+  ok('<svg><script xlink:href="a.js">return</script></svg>')
+  refused('<script href="a.js">return</script>', /Illegal return/)
+})
+
+test('SVG script text is markup, HTML script text is raw', () => {
+  ok('<svg><script>if (1 &lt; 2) ok()</script></svg>')
+  ok('<svg><script><![CDATA[if (1 < 2) ok()]]></script></svg>')
+  refused('<script>if (1 &lt; 2) ok()</script>')
+  ok('<script>if (1 < 2) ok()</script>')
+  refused('<svg><script>ok()<br>more()</script></svg>', /never closed by <\/script>; in SVG/)
+})
+
+test('foreignObject holds HTML again, and MathML has no scripts', () => {
+  refused('<svg><foreignObject><script>return</script></foreignObject></svg>', /Illegal return/)
+  refused('<svg><foreignObject><script/>return</script></foreignObject></svg>', /Illegal return/)
+  ok('<svg><foreignObject><textarea><script>return</script></textarea></foreignObject></svg>')
+  ok('<svg><foreignObject><script>ok()</script></foreignObject><script/></svg>')
+  ok('<math><script>return</script></math>')
+})
+
+test('checking never runs page code', () => {
+  for (const html of [
+    '<script>require("fs").writeFileSync("ran", "")</script>',
+    '<script type="module">import fs from "node:fs"; fs.writeFileSync("ran", "")</script>',
+    '<svg><script>require("fs").writeFileSync("ran", "")</script></svg>',
+  ]) {
+    const r = check(page(html))
+    assert.equal(r.status, 0, `${html}\n${r.stdout}${r.stderr}`)
+    assert.equal(existsSync(path.join(r.dir, 'ran')), false, html)
+  }
 })
