@@ -339,25 +339,31 @@ top-level `return` or `await` is an error. Do not swap in `node --check` on a
 `.js` or `.cjs` file — Node wraps that in CommonJS and gets both cases wrong.
 Modules go to `node --check` as ES modules on stdin, with no temp files.
 
-parse5 is not a package of this app: the recipe finds it in
-`$MOBIUS_FRONTEND_NODE_MODULES`, the shell's own `/app/shell-src/node_modules`,
-or `./node_modules`, and exits 2 if none has it.
+parse5 is not a package of this app, and the recipe never looks for it near the
+page: not in the page's folder, the current directory or their parents. It
+loads parse5 from exactly one host directory, the shell's
+`/app/shell-src/node_modules`, or the absolute path in
+`$MOBIUS_FRONTEND_NODE_MODULES` when the operator's environment sets one (as CI
+does). A relative path there, or a host directory without parse5, exits 2: the
+check did not run, which is not the same as a pass (0) or a broken script (1).
 
 ```bash
 node --input-type=module - page.html <<'JS'
 import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 
+// One absolute host directory, never one near the page: no cwd, no parents.
+const root = process.env.MOBIUS_FRONTEND_NODE_MODULES || '/app/shell-src/node_modules'
+if (!isAbsolute(root)) { console.log(`MOBIUS_FRONTEND_NODE_MODULES must be absolute, not ${JSON.stringify(root)}; nothing checked`); process.exit(2) }
 let parse5
-for (const dir of [process.env.MOBIUS_FRONTEND_NODE_MODULES, '/app/shell-src/node_modules', 'node_modules']) {
-  if (parse5 || !dir) continue
-  try { parse5 = await import(pathToFileURL(createRequire(resolve(dir, 'x.js')).resolve('parse5')).href) } catch {}
-}
-if (!parse5) { console.log('parse5 not found; set MOBIUS_FRONTEND_NODE_MODULES to a node_modules that has it'); process.exit(2) }
+try {
+  const meta = JSON.parse(readFileSync(join(root, 'parse5', 'package.json'), 'utf8'))
+  parse5 = await import(pathToFileURL(join(root, 'parse5', meta.exports?.import ?? meta.module)).href)
+} catch {}
+if (!parse5?.parse) { console.log(`parse5 not found in ${root}; nothing checked`); process.exit(2) }
 
 const HTML = 'http://www.w3.org/1999/xhtml', SVG = 'http://www.w3.org/2000/svg'
 const JS_MIME = new Set(['application/ecmascript', 'application/javascript', 'application/x-ecmascript',

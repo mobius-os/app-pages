@@ -1,8 +1,9 @@
 // Runs the syntax-check recipe as written in pages.md on throwaway pages, so
 // the skill text itself is what is tested. The recipe is a best-effort lint,
 // not a browser emulator; these cases pin its behavior, not browser fidelity.
-// Needs bash and node on PATH, and parse5 from MOBIUS_FRONTEND_NODE_MODULES
-// (as in CI) or the shell's /app/shell-src/node_modules, as the recipe does.
+// Needs bash and node on PATH, and parse5 in the one host directory the recipe
+// reads: absolute MOBIUS_FRONTEND_NODE_MODULES (as in CI) or the shell's
+// /app/shell-src/node_modules.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -20,11 +21,11 @@ const RECIPE = skill.slice(skill.indexOf(heading)).match(/```bash\n([\s\S]*?)\n`
 const dirs = []
 test.after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
 
-function check(html) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'pages-syntax-'))
-  dirs.push(dir)
+const tempDir = () => { const dir = mkdtempSync(path.join(tmpdir(), 'pages-syntax-')); dirs.push(dir); return dir }
+function check(html, env = process.env) {
+  const dir = tempDir()
   writeFileSync(path.join(dir, 'page.html'), html)
-  return { dir, ...spawnSync('bash', ['-c', RECIPE], { cwd: dir, encoding: 'utf8' }) }
+  return { dir, ...spawnSync('bash', ['-c', RECIPE], { cwd: dir, env, encoding: 'utf8' }) }
 }
 const page = (body) => `<!doctype html><meta charset="utf-8"><p>x</p>${body}`
 const ok = (html) => { const r = check(page(html)); assert.equal(r.status, 0, `${html}\n${r.stdout}${r.stderr}`) }
@@ -175,5 +176,24 @@ test('checking never runs page code', () => {
     const r = check(page(html))
     assert.equal(r.status, 0, `${html}\n${r.stdout}${r.stderr}`)
     assert.equal(existsSync(path.join(r.dir, 'ran')), false, html)
+  }
+})
+
+test('parse5 comes only from the one absolute host directory', () => {
+  const host = process.env.MOBIUS_FRONTEND_NODE_MODULES || '/app/shell-src/node_modules'
+  // The real host parser, named explicitly, checks the page.
+  const real = check(page('<script>return</script>'), { ...process.env, MOBIUS_FRONTEND_NODE_MODULES: host })
+  assert.equal(real.status, 1, real.stdout + real.stderr)
+  assert.match(real.stdout, /Illegal return/)
+  // A host directory without parse5 exits 2: nothing was checked, not a pass.
+  const empty = tempDir()
+  const missing = check(page('<script>ok()</script>'), { ...process.env, MOBIUS_FRONTEND_NODE_MODULES: empty })
+  assert.equal(missing.status, 2, missing.stdout + missing.stderr)
+  assert.match(missing.stdout, /parse5 not found in .*; nothing checked/)
+  // A relative override is refused before anything is loaded.
+  for (const rel of ['node_modules', './node_modules', '../node_modules']) {
+    const r = check(page('<script>ok()</script>'), { ...process.env, MOBIUS_FRONTEND_NODE_MODULES: rel })
+    assert.equal(r.status, 2, rel + r.stdout + r.stderr)
+    assert.match(r.stdout, /must be absolute/)
   }
 })
