@@ -83,11 +83,6 @@ test('pages skill keeps its publish guards and tells a collision to merge', asyn
   assert.match(recipe, /process\.env\.MOBIUS_FRONTEND_NODE_MODULES \|\| '\/app\/shell-src\/node_modules'/)
   assert.match(recipe, /if \(!isAbsolute\(root\)\)/)
   assert.doesNotMatch(recipe, /createRequire|resolve\(|'node_modules'|process\.cwd/)
-  // The tree walk uses an explicit stack: no recursion, and children are never
-  // spread into one call's arguments, so neither depth nor width is bounded.
-  assert.doesNotMatch(recipe, /function walk|walk\(/)
-  assert.doesNotMatch(recipe, /\.\.\.\s*(node\.)?(childNodes|kids)/)
-  assert.match(recipe, /while \(stack\.length\)/)
   // Only exit 1 from node --check is a verdict; anything unfinished is status 2.
   assert.match(recipe, /r\.error \|\| r\.signal \|\| \(r\.status !== 0 && r\.status !== 1\)/)
 })

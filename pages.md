@@ -318,15 +318,22 @@ the app's Share sheet.
 
 Run this on `page.html`. Exit 0 means every script parsed, 1 means one will
 not — fix it before publishing — and 2 means the page was not fully checked (it
-could not be read, the parser could not be loaded, or a module's `node --check`
-failed to start, was killed by a signal or exited with anything but 0 or 1),
-which is not a pass. It is a best-effort authoring lint, not a browser emulator.
+could not be read, the parser could not be loaded, it is a frameset document,
+or a module's `node --check` failed to start, was killed by a signal or exited
+with anything but 0 or 1), which is not a pass. It is a best-effort authoring
+lint, not a browser emulator.
 
 - **Which scripts.** parse5, the spec-conformant HTML parser that ships with
   the Möbius shell, builds the page's tree as a browser would, namespaces
   included. Text in `<textarea>`, `<title>`, `<noscript>`, after
   `<plaintext>`, in comments and in `<template>` content holds no scripts;
   `<foreignObject>` content is HTML again; a MathML `<script>` is not a script.
+- **Not frameset pages.** When a `<frameset>` replaces the body, the parser
+  drops the body and any script that already ran in it, so the final tree
+  cannot show every script. A page whose tree holds an HTML `<frameset>` exits
+  2 with nothing checked. Only the parsed element counts: the word in a
+  comment, text or attribute, an SVG `<frameset>`, or a `<frameset>` the parser
+  ignores (after body content) does not.
 - **Which are JavaScript.** Inline HTML and SVG scripts (no `src`; in SVG no
   `href`) whose `type` is absent, exactly empty, a JavaScript MIME type or
   `module`, case-insensitive. Only MIME matching ignores outer ASCII
@@ -398,10 +405,18 @@ try { html = readFileSync(process.argv[2], 'utf8') } catch (e) { console.log(`ca
 // pushed last-first, one at a time, so scripts come out in document order.
 // <template> content sits outside childNodes, so it is skipped.
 const scripts = [], stack = [parse5.parse(html, { sourceCodeLocationInfo: true })]
+let frameset = null
 while (stack.length) {
   const node = stack.pop(), kids = node.childNodes ?? []
   if (node.tagName === 'script' && (node.namespaceURI === HTML || node.namespaceURI === SVG)) scripts.push(node)
+  if (node.tagName === 'frameset' && node.namespaceURI === HTML) frameset ??= node
   for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i])
+}
+// A frameset that replaced the body took the body's scripts out of the final
+// tree, though a browser may already have run them; so such a page is unchecked.
+if (frameset) {
+  console.log(`<frameset> at line ${frameset.sourceCodeLocation.startLine}: frameset pages are not supported; nothing checked`)
+  process.exit(2)
 }
 
 // Whether a start tag closed itself is the tokenizer's call, not the text's: in

@@ -125,6 +125,28 @@ test('scripts are reported in document order, nested or not, and templates stay 
   assert.equal(r.stdout.match(/Illegal return/g).length, 4, r.stdout)
 })
 
+test('a frameset document is not checked, but the word alone changes nothing', () => {
+  const unchecked = (html) => {
+    const r = check(html)
+    assert.equal(r.status, 2, `${html}\n${r.stdout}${r.stderr}`)
+    assert.match(r.stdout, /<frameset> at line \d+: frameset pages are not supported; nothing checked/, html)
+    assert.doesNotMatch(r.stdout, /SyntaxError|Illegal/, html)
+  }
+  // The frameset replaces the body, dropping a script a browser has already run.
+  unchecked('<!doctype html><div></div><script>return</script><frameset><frame src="a.html"></frameset>')
+  unchecked('<!doctype html><html><head><script>ok()</script></head><frameset cols="50%,50%"></frameset></html>')
+  unchecked('<!doctype html><script>return</script><frameset>')
+  // Only a parsed HTML frameset counts: not text, comments, attributes or SVG,
+  // nor a frameset the parser ignores once the body has content.
+  ok('<!-- <frameset> --><script>ok()</script>')
+  ok('<p>&lt;frameset&gt; and frameset</p><script>ok()</script>')
+  ok('<div title="<frameset>"></div><script>const s = "<frameset>"</script>')
+  ok('<textarea><frameset></textarea><script>ok()</script>')
+  ok('<svg><frameset></frameset></svg><script>ok()</script>')
+  ok('<template><frameset></frameset></template><script>ok()</script>')
+  refused('<script>return</script><frameset></frameset>', /Illegal return/)
+})
+
 test('every script is checked, including nomodule', () => {
   refused('<script>ok()</script><script>return</script>', /Illegal return/)
   refused('<script nomodule>return</script>', /Illegal return/)
