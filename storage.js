@@ -128,6 +128,22 @@ export function makeStorage(appId, token) {
     return { synced: true }
   }
 
+  // Deleting a page is one operation owned by the app's service, which
+  // serializes it with agent publishes and keeps a permanent tombstone. This
+  // is deliberately a direct request: a queued or optimistic delete could not
+  // be told apart from a finished one.
+  async function deletePage(artifactId) {
+    const response = await fetch(`/api/apps/${appId}/service/delete`, {
+      method: 'POST',
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: artifactId }),
+    })
+    if (!response.ok) {
+      throw await responseError(response, `Could not delete the page (${response.status}).`)
+    }
+    return response.json()
+  }
+
   async function publish(projectId, linkPreview = null) {
     const response = await fetch(`/api/apps/${appId}/publish`, {
       method: 'POST',
@@ -186,6 +202,7 @@ export function makeStorage(appId, token) {
     list,
     subscribe,
     removeFolder,
+    deletePage,
     publish,
     unpublish,
     artifactDataGet,
