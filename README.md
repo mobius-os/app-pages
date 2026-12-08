@@ -27,9 +27,11 @@ artifacts/<artifact_id>.json
 versions/<artifact_id>/v<N>.html
 shares/<artifact_id>.json
 projects/<artifact_id>/build/site/index.html
+staging/<name>.html
+operations/{lock,intents,blobs,receipts,tombstones}/
 ```
 
-Artifact records and version files are agent-owned. Share records and publish staging are app-owned, so no file has competing writers.
+Records and version files have one writer: the app's service (`service.py`). Agents stage a page under `staging/` and call `POST /api/apps/<id>/service/publish`; the screen calls `POST .../service/delete`. Both run under one `flock` on `operations/lock`. Each operation writes a durable intent before it changes a record or version, every request first finishes any pending intent, a repeated request returns its receipt by key, and a deleted id keeps a permanent tombstone. A `v<N>.html` that no record entry or pending intent names is refused, never adopted or removed. The journal under `operations/` is ordinary app storage, so the service treats every stored intent, receipt and blob as input: it is validated like a request before it is applied, paths are built only from checked single names under the storage root, and nothing is read, written or removed through a symlink. Deleting never takes a public link down: the service answers 409 `shared` while the platform's `projects/<id>/build/publish-token.txt` hint exists or `shares/<id>.json` says `published`, so the screen stops sharing and marks the record first. Share records and share staging remain written by the screen through app storage.
 
 ## Development
 

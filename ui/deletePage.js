@@ -1,23 +1,23 @@
 /**
- * Keep a page's content until its record is confirmed absent on the server.
- * Runtime removes can resolve while queued, or even after a dead-lettered
- * refusal, and cached reads can show an optimistic tombstone in either case.
- * Once absence is confirmed, attempt every cleanup independently: leftovers
- * are preferable to a listed page whose content is already gone.
+ * Delete a page through the Pages service, the single owner of publishing and
+ * deleting. The service removes the record before any content and records a
+ * permanent tombstone, all serialized with agent publishes, so a publish can
+ * never land between the steps or bring a deleted page back.
+ *
+ * Anything other than a confirmed "deleted" answer keeps the page: the screen
+ * never removes page files itself, because that would be a second writer the
+ * service cannot serialize.
  */
 export async function removePageStorage(storage, artifactId) {
-  const recordPath = `artifacts/${artifactId}.json`
-  const result = await storage.remove(recordPath)
-  if (result?.queued) {
-    throw new Error('Page deletion is still pending. Its content has been kept.')
+  let result
+  try {
+    result = await storage.deletePage(artifactId)
+  } catch (error) {
+    const detail = error?.message ? ` (${error.message})` : ''
+    throw new Error(`Page deletion could not be confirmed${detail}. Try again.`)
   }
-  if (await storage.getFresh(recordPath) !== null) {
-    throw new Error('Page deletion could not be confirmed. Its content has been kept.')
+  if (result?.status !== 'deleted' || result?.id !== artifactId) {
+    throw new Error('Page deletion could not be confirmed. Try again.')
   }
-  await Promise.allSettled([
-    storage.removeFolder(`versions/${artifactId}`),
-    storage.removeFolder(`projects/${artifactId}`),
-    storage.removeFolder(`artifact-data/${artifactId}`),
-    storage.remove(`shares/${artifactId}.json`),
-  ])
+  return result
 }
