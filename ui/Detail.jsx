@@ -368,6 +368,11 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
       if (!shareKnown || share?.published) {
         try {
           await storage.unpublish(record.id)
+          // The link is dead. Say so in the share record before deleting: the
+          // service refuses to delete a page that still looks public, because
+          // deleting never takes a link down by itself.
+          const saved = await storage.setJSON(`shares/${record.id}.json`, stoppedShare(share))
+          if (saved?.queued) throw new Error('The share record is still pending.')
         } catch {
           showToast('Couldn\'t revoke the public link \u2014 try again', 'error')
           setBusy('')

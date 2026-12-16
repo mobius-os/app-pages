@@ -102,13 +102,15 @@ mini-app instead. **Do not confuse the storage tree with
 `/data/apps/pages/`** — that slug-named directory is the viewer app's source
 code; never write page records there.
 
-Inside the storage tree, an ordinary page uses two paths. A format skill
-may additionally preserve editable inputs under the optional third path:
+Inside the storage tree, an ordinary page uses two paths, both written only
+by the Pages service (see "Publish a page"). A format skill may additionally
+preserve editable inputs under the optional third path:
 
 ```
-artifacts/<artifact_id>.json      # the record — metadata + version index
-versions/<artifact_id>/v<N>.html  # one immutable file per version
+artifacts/<artifact_id>.json      # the record — metadata + version index (read-only for you)
+versions/<artifact_id>/v<N>.html  # one immutable file per version (read-only for you)
 sources/<artifact_id>/...         # durable builder source, optionally managed by Projects
+staging/<name>.html               # your drop box for a page about to be published
 ```
 
 Keep `sources/` absent for an ordinary self-contained page. Use it only
@@ -133,7 +135,7 @@ installed Project template. Each `storage_path` is exactly
 `sources/<artifact_id>/<path>` relative to the numeric Pages storage root.
 List real editable source inputs needed to rebuild, never generated output,
 private data, symlinks, or unrelated files. Write source inputs before
-atomically publishing the record.
+publishing the version that names them.
 
 **Add to Projects manages the existing source tree; it never creates a second
 editable copy.** The source directory remains the same before and after adding
@@ -164,124 +166,113 @@ infer a relationship from a similar title.
 When iterating a page, preserve its existing relationships rather than
 replacing them with whatever apps happen to be linked to the current chat.
 
-**Never touch `shares/` or `projects/`** — those are the app's own bookkeeping
-for public sharing. Sharing is the partner's action, taken in the app.
+**Never touch `shares/`, `projects/` or `operations/`** — those are the app's
+own bookkeeping for public sharing and for its publish and delete journal
+(intents, receipts and the tombstones that keep a deleted page deleted).
+Sharing is the partner's action, taken in the app.
 
 ---
 
-## Create a page
+## Publish a page (create or iterate)
 
-1. Author the page (rules below) and save it to a temp file.
-2. Mint the id: slugified title + 4 random hex, all `[a-z0-9-]`, ≤ 45 chars
-   total — e.g. `"Tip Calculator"` → `tip-calculator-7f3a`.
-3. Write the version blob, then the record. Pass every value through
-   **argv** (never interpolate a title/description into the Python source — a
-   `"` or `$(...)` in it would break or inject), use a **quoted** heredoc, and
-   write the record **atomically** (unique temp + `os.replace`) so the live
-   gallery never reads a half-written file. Create the blob with `noclobber`
-   so a rare id collision can never overwrite an existing page:
+**Publishing and deleting belong to the Pages service.** It is the only
+writer of `artifacts/` and `versions/`: it serializes every publish with every
+deletion, journals each attempt before it changes anything, and finishes an
+interrupted attempt on the next request. Never write, edit, move or remove a
+record or a `v<N>.html` yourself, by file or by storage `PUT` — a direct write
+is exactly the unserialized second writer this removes, and it can strand a
+half-published version.
+
+1. Author the page (rules below) and save it as `page.html`.
+2. **New page:** mint the id — slugified title + 4 random hex, all
+   `[a-z0-9-]`, ≤ 45 chars total, e.g. `"Tip Calculator"` →
+   `tip-calculator-7f3a` — and use `BASE=0`.
+   **Existing page:** reuse its `artifact_id` (it is in your earlier reply's
+   link, or list `$D/artifacts/` and match by title or `chat_id`; reading is
+   fine). `BASE` is the `current_version` you read **before editing** — the
+   version your edits are built on.
+3. Stage the file and ask the service to publish it. Pass every value through
+   **argv** (never interpolate a title or note into Python source) and keep the
+   heredoc **quoted**:
 
 ```bash
-AID="tip-calculator-$(openssl rand -hex 2)"
 D="/data/apps/$PAGES_APP_ID"
-NOW=$(date -u +%FT%TZ)
-TITLE="Tip Calculator"
-DESC="Split a bill and compute per-person tips."
+AID="${AID:-tip-calculator-$(openssl rand -hex 2)}"   # existing page: its artifact_id
+BASE=0                                        # existing page: the version you edited from
+NOTE="first version"                          # what changed in this version
+TITLE="Tip Calculator"                        # required for a new page; "" keeps an existing title
+DESC="Split a bill and compute per-person tips."   # "" keeps an existing description
 # If this page is explicitly about an existing app, copy its real identity
 # from linked-app context; otherwise keep this as an empty JSON array.
 RELATED_APPS_JSON='[]'
+# One key per publish attempt. Keep it, and the id: repeating the SAME request
+# (same page.html, same values) with the SAME id and key after a lost or failed
+# reply returns that attempt's result instead of publishing twice. A key is
+# tied to the exact page bytes and values first accepted with it: change
+# anything and you need a new key.
+KEY="${KEY:-$(openssl rand -hex 8)}"
 
-mkdir -p "$D/versions/$AID" "$D/artifacts"
-# guard the source first — noclobber only catches an existing destination, so
-# an empty or missing page.html would otherwise publish a 0-byte version.
 test -s page.html || { echo "page.html is empty or missing — nothing published"; exit 1; }
-# exclusive create — noclobber makes `>` fail instead of overwriting; a
-# collision means mint a fresh id and retry rather than clobber someone's work.
-if ! (set -o noclobber; cat page.html > "$D/versions/$AID/v1.html") 2>/dev/null; then
-  echo "v1 already exists for $AID — mint a new id and retry"; exit 1
-fi
-
-python3 - "$D/artifacts/$AID.json" "$AID" "$TITLE" "$DESC" "$CHAT_ID" "$NOW" \
-         "$D/versions/$AID/v1.html" "$RELATED_APPS_JSON" <<'PY'
-import json, os, sys
-path, aid, title, desc, chat, now, blob, related_json = sys.argv[1:9]
-related = json.loads(related_json)
-rec = {"id": aid, "title": title, "description": desc,
+mkdir -p "$D/staging" && cp page.html "$D/staging/$AID-$KEY.html" || exit 1
+REQ=$(mktemp)
+python3 - "$AID" "$KEY" "$BASE" "$AID-$KEY.html" "$CHAT_ID" "$NOTE" "$TITLE" "$DESC" \
+         "$RELATED_APPS_JSON" page.html > "$REQ" <<'PY'
+import hashlib, json, sys
+aid, key, base, staged, chat, note, title, desc, related_json, page = sys.argv[1:11]
+req = {"id": aid, "key": key, "base": int(base), "staged": staged,
+       "sha256": hashlib.sha256(open(page, "rb").read()).hexdigest(),  # ties the key to these bytes
        "chat_id": chat,                      # provenance — the app links back here
-       "created_at": now, "updated_at": now, "current_version": 1,
-       "versions": [{"v": 1, "created_at": now, "chat_id": chat,
-                     "note": "first version", "bytes": os.path.getsize(blob)}]}
-if related:
-    rec["related_apps"] = related             # semantic target — its app chat also shows it
-tmp = f"{path}.{os.getpid()}.tmp"            # unique temp — concurrent writers don't collide
-with open(tmp, "w") as f: json.dump(rec, f)
-os.replace(tmp, path)                        # atomic swap — no torn reads
+       "note": note}
+if title: req["title"] = title
+if desc: req["description"] = desc
+related = json.loads(related_json)
+if related: req["related_apps"] = related    # semantic target — its app chat also shows it
+json.dump(req, sys.stdout)
 PY
+RESULT=$(mapi -X POST "/api/apps/$PAGES_APP_ID/service/publish" --data-binary @- \
+         -w '\n%{http_code}' < "$REQ")
+rm -f "$REQ" "$D/staging/$AID-$KEY.html"   # a re-run stages again; the service keeps its own copy
+CODE="${RESULT##*$'\n'}"; RESULT="${RESULT%$'\n'*}"   # last line is the HTTP status
+printf 'AID=%s KEY=%s HTTP=%s\n%s\n' "$AID" "$KEY" "$CODE" "$RESULT"
+case "$CODE" in 403|404)
+  echo "STOP (HTTP $CODE): the Pages service is unavailable or refuses this caller."
+  echo "Retrying cannot help. Do not write page files yourself — report it."
+  exit 2 ;;
+esac
+python3 -c 'import json, sys
+try: ok = json.loads(sys.argv[1]).get("status") == "published"
+except ValueError: ok = False
+sys.exit(0 if ok else 1)' "$RESULT" || { echo "not published — see the status above"; exit 1; }
 ```
 
 Stamp `$CHAT_ID` exactly as shown — it is how the partner gets the
-"open the chat this came from" link. If you prefer HTTP, the equivalent is
-`PUT $API_BASE_URL/api/storage/apps/$PAGES_APP_ID/<path>` with
-`Bearer $AGENT_TOKEN` (`.html` → `Content-Type: text/html` raw body; `.json` →
-`application/json`, the body IS the document, no envelope). The HTTP PUT path
-writes atomically on the server and enforces the storage quota, so it is the
-safer choice for large pages.
+"open the chat this came from" link. To change a builder page's
+`project_import`, add it to the request object; omit it to keep the existing
+one. Staging over HTTP is equivalent: `PUT
+$API_BASE_URL/api/storage/apps/$PAGES_APP_ID/staging/<name>.html` with
+`Bearer $AGENT_TOKEN` and `Content-Type: text/html`, then the same service
+call. `staging/` is only a drop box; nothing in it is a page until the service
+publishes it.
 
----
+4. Act on the answer's `status`. Only `published` means the version exists.
 
-## Iterate an existing page
+| `status` | What happened | Do |
+|---|---|---|
+| `published` | `v<version>` is recorded (`replayed: true` when this is a repeat of an attempt that had already succeeded). | Link it. |
+| `advanced` | Another chat published first; the page is at `current_version`, not `BASE`. Nothing was written. | Read that version, merge its changes into yours, set `BASE` to it and publish with a **new** key. Never just raise `BASE` — that discards their work. |
+| `deleted` | The partner deleted the page (or it never existed). A deleted page is never republished. | Say so. Publish under a new id only if the partner wants a new page. |
+| `exists` | `BASE=0` but the id is taken. | Mint a new id. |
+| `unknown_orphan` | A `v<N>.html` sits where the next version goes, and no record entry or pending publish names it, so nobody can say whose it is. The service neither adopts nor removes it, and refuses to publish. | Tell the partner which file it is. Do not delete, rename, overwrite or skip past it yourself; removing it is their explicit decision. For a new page, mint a new id. |
+| `aborted` | The attempt was accepted, then met a change made outside the service (`reason`: `deleted`, `advanced`, `version_taken`). Other writers' files were left alone. | Treat as the matching row above, with a new key. |
+| HTTP 404 or 403 (the block prints `STOP` and exits 2) | 404: this Möbius has no Pages service to call — the installed Pages predates it, or its permissions have not been accepted. 403: this caller may not change pages (`forbidden`, for example a read-only helper). Nothing was published and nothing will change by itself. | **Stop.** Do not run the block again, and never fall back to writing `artifacts/` or `versions/` yourself. Tell the partner (or the agent that started you) that the page is built but not published, and why. |
+| `busy`, `failed`, a 5xx, a timeout, or no JSON | The outcome is not known yet. If the attempt was accepted it is journaled and will be finished. | Run the **same** block again with `AID=` and `KEY=` set to the printed values (shell variables do not survive between commands). Do not mint a new key and do not touch the files. |
+| `staged_missing` | The staged file was gone before the attempt was accepted. Nothing was published. | Run the same block again with the same `AID` and `KEY`; it stages again. |
+| `key_reused` | This key was already accepted for different page bytes (`mismatch: content`) or different values (`mismatch: request`). That earlier attempt stands as journaled (`outcome`, `version`); nothing from this request was published. | Read the page's `current_version`. If it is your earlier attempt, treat that as your `BASE`; then publish this content with a **new** key. Never retry a changed page under an old key. |
+| `invalid_request`, `invalid_page`, `invalid_record`, `invalid_intent`, `invalid_receipt`, `pending_operation`, `unsafe_storage` | Refused with nothing written; `detail` says why. | Fix what `detail` names. For `invalid_record`, `invalid_intent`, `pending_operation` or `unsafe_storage`, tell the partner rather than repairing files by hand; for `invalid_receipt`, publish with a new key. |
 
-Find the id first: it is in your earlier reply's link, or list
-`$D/artifacts/` and match by title or `chat_id`. Then:
-
-1. **Reuse the same `artifact_id`** — a new id would create a second page
-   instead of a new version. When you first read the page, note its
-   `current_version` as `BASE`: it is the version your edits are built on.
-2. **Never overwrite an existing `v<N>.html`** — history is immutable. Write
-   the next free version number, and refuse to clobber if it already exists
-   (a concurrent turn may have taken it):
-
-```bash
-REC="$D/artifacts/$AID.json"
-# BASE is the version your edits were built on — record it when you read the
-# page, before editing. noclobber only guards the exact next number: if another
-# chat published v14–v15 while you edited from v13, your v16 would be free and
-# would silently discard their changes. Compare before publishing.
-BASE=13   # the version you started from
-CUR=$(python3 -c "import json; print(json.load(open('$REC'))['current_version'])")
-if [ "$CUR" != "$BASE" ]; then
-  echo "page advanced to v$CUR while editing from v$BASE — re-read v$CUR, merge, retry"; exit 1
-fi
-NEXT=$((CUR + 1))
-DEST="$D/versions/$AID/v$NEXT.html"
-NOTE="dark theme + rounding"
-test -s page.html || { echo "page.html is empty or missing"; exit 1; }
-# exclusive create — if a concurrent turn already took v$NEXT, `>` fails here
-# (no torn overwrite of immutable history). That means another chat published
-# from the same base: read their v$NEXT, merge it into your edits, then retry —
-# never just bump BASE, which would discard their changes.
-if ! (set -o noclobber; cat page.html > "$DEST") 2>/dev/null; then
-  echo "v$NEXT already exists — another chat published from v$BASE; re-read v$NEXT, merge, retry"; exit 1
-fi
-python3 - "$REC" "$DEST" "$NEXT" "$NOTE" "$CHAT_ID" <<'PY'
-import json, os, sys, datetime
-rec, blob, nxt, note, chat = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
-d = json.load(open(rec))                     # re-read fresh, then append
-now = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-d["current_version"] = nxt; d["updated_at"] = now
-d["versions"].append({"v": nxt, "created_at": now, "chat_id": chat,
-                      "note": note, "bytes": os.path.getsize(blob)})
-tmp = f"{rec}.{os.getpid()}.tmp"; json.dump(d, open(tmp, "w")); os.replace(tmp, rec)
-PY
-```
-
-3. The block compares the record with `BASE` right before publishing, and the
-   Python step re-reads it fresh to append (bumping `current_version` +
-   `updated_at`). If either the comparison or the exclusive create refuses,
-   a different chat published from the same base: read its newer version,
-   merge its changes into yours, set `BASE` to the version you merged onto and
-   retry. Do not just raise `BASE` or the version number — that brings back the
-   lost update these checks exist to stop.
+A version, once published, is immutable; history only grows. There is no
+recipe for repairing an interrupted publish by hand, because there is nothing
+to repair: repeating the request with its key is the recovery.
 
 If the partner shared the page publicly, the shared copy keeps showing the
 version it was shared at — tell them they can update the shared version from
@@ -515,8 +506,8 @@ mapi -f -X POST /api/notifications/send \
 
 | If this turn… | Do before finishing |
 |---|---|
-| Built a page | Verify both files exist and the record parses (`python3 -m json.tool`); reply in partner language (what it does, not how it's stored); put the Open link in the closing message (the card's `message` when a card ends the turn); send the notification. |
-| Iterated one | Confirm `current_version` bumped and the new `v<N>.html` exists; say what changed; re-link it in the closing message. If it was shared, mention the Share sheet can update the public version. |
+| Built a page | Confirm the service answered `published`; reply in partner language (what it does, not how it's stored); put the Open link in the closing message (the card's `message` when a card ends the turn); send the notification. |
+| Iterated one | Confirm the service answered `published` with the new `current_version`; say what changed; re-link it in the closing message. If it was shared, mention the Share sheet can update the public version. |
 | Hit a gotcha | Log it the usual way so future-you avoids it. |
 
 Sharing, version browsing, downloading, deletion, and importing into Projects

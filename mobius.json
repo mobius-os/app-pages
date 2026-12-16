@@ -1,7 +1,7 @@
 {
   "id": "pages",
   "name": "Pages",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "description": "Browse, preview, version, share, view, copy, and download self-contained pages — interactive mockups, explainers, and polished documents — created in Möbius chats.",
   "author": "mobius-os",
   "license": "MIT",
@@ -15,12 +15,18 @@
   "skills": [
     "pages.md"
   ],
+  "service": {
+    "id": "pages",
+    "entry": "service.py",
+    "access": "self"
+  },
   "permissions": {
     "chat_log_access": "summary"
   },
   "source_files": [
     "pages-core.md",
     "pages.md",
+    "service.py",
     "domain.js",
     "linkPreview.js",
     "source-syntax.js",
