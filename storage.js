@@ -94,8 +94,17 @@ export function makeStorage(appId, token) {
   }
 
   async function list(prefix = '', options = {}) {
+    // list() alone discards whether the device has seen the whole folder.
+    if (runtime?.listWithStatus) {
+      const listing = await runtime.listWithStatus(prefix, options)
+      if (!Array.isArray(listing?.entries) || (listing.complete !== true && listing.source !== 'legacy')) {
+        throw new Error('Incomplete folder listing.')
+      }
+      return listing.entries
+    }
     if (runtime?.list) return runtime.list(prefix, options)
     const entries = []
+    const cursors = new Set()
     let cursor = null
     do {
       const params = new URLSearchParams({ limit: '500' })
@@ -104,8 +113,13 @@ export function makeStorage(appId, token) {
       const response = await fetch(`/api/storage/apps-list/${appId}/${prefix}?${params}`, { headers: auth })
       if (!response.ok) throw new Error(`Could not list ${prefix} (${response.status}).`)
       const page = await response.json()
-      entries.push(...(Array.isArray(page.entries) ? page.entries : []))
-      cursor = page.next_cursor || null
+      if (!Array.isArray(page?.entries)) throw new Error('Incomplete folder listing.')
+      entries.push(...page.entries)
+      cursor = page.next_cursor
+      if (cursor != null && cursor !== '') {
+        if (typeof cursor !== 'string' || cursors.has(cursor)) throw new Error('Invalid folder cursor.')
+        cursors.add(cursor)
+      }
     } while (cursor)
     return entries
   }
@@ -214,7 +228,11 @@ export async function loadChatTitles(token) {
       }
       if (!response.ok) throw new Error(`Could not load chat titles (${response.status}).`)
       const page = await response.json()
-      for (const item of Array.isArray(page.items) ? page.items : []) {
+      if (!Array.isArray(page?.items)) throw new Error('Incomplete chat title listing.')
+      if (page.next_cursor != null && (!Number.isSafeInteger(page.next_cursor) || page.next_cursor <= cursor)) {
+        throw new Error('Invalid chat title cursor.')
+      }
+      for (const item of page.items) {
         if (item?.id) nextTitles.set(String(item.id), String(item.title || 'Untitled chat'))
       }
       cursor = page.next_cursor
