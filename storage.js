@@ -1,5 +1,10 @@
-let chatTitleCache = new Map()
-let chatTitlesPromise = null
+// Where each origin chat sat in the newest-first chat list when it was last
+// found: the listing key of the chat just before it, or null when it led the
+// list. A later open asks for the one chat after that key and keeps the answer
+// only when it is the wanted chat, so the title is as fresh as a full walk.
+const CHAT_PLACE_LIMIT = 200
+const chatPlaces = new Map()
+const chatTitleLoads = new Map()
 let chatTitlePermission = 'unknown'
 
 async function responseDetail(response) {
@@ -201,33 +206,69 @@ export function makeStorage(appId, token) {
   }
 }
 
-export async function loadChatTitles(token) {
-  if (chatTitlePermission === 'forbidden') {
-    return { permission: 'forbidden', titles: chatTitleCache }
-  }
-  if (chatTitlesPromise) return chatTitlesPromise
-  chatTitlesPromise = (async () => {
-    let cursor = 0
-    const nextTitles = new Map()
-    do {
-      const params = new URLSearchParams({ limit: '100', cursor: String(cursor) })
-      const response = await fetch(`/api/chat-logs?${params}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (response.status === 403) {
-        chatTitlePermission = 'forbidden'
-        return { permission: 'forbidden', titles: chatTitleCache }
-      }
-      if (!response.ok) throw new Error(`Could not load chat titles (${response.status}).`)
+async function chatLogPage(token, params) {
+  const response = await fetch(`/api/chat-logs?${new URLSearchParams(params)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (response.status === 403) chatTitlePermission = 'forbidden'
+  return response
+}
+
+function rememberChatPlace(chatId, before) {
+  chatPlaces.delete(chatId)
+  chatPlaces.set(chatId, before)
+  if (chatPlaces.size > CHAT_PLACE_LIMIT) chatPlaces.delete(chatPlaces.keys().next().value)
+}
+
+function chatTitleOf(item) {
+  return String(item.title || 'Untitled chat')
+}
+
+// One chat's title from the redacted chat list. Missing (deleted or hidden)
+// chats read as null exactly as before, after the whole list was walked.
+async function findChatTitle(token, chatId) {
+  if (chatPlaces.has(chatId)) {
+    const before = chatPlaces.get(chatId)
+    const params = before
+      ? { limit: '1', before_recency: before.recency_at, before_id: before.id }
+      : { limit: '1', cursor: '0' }
+    const response = await chatLogPage(token, params)
+    if (response.status === 403) return { permission: 'forbidden', title: null }
+    if (response.ok) {
       const page = await response.json()
-      for (const item of Array.isArray(page.items) ? page.items : []) {
-        if (item?.id) nextTitles.set(String(item.id), String(item.title || 'Untitled chat'))
+      const item = Array.isArray(page.items) ? page.items[0] : null
+      if (item && String(item.id) === chatId) return { permission: 'allowed', title: chatTitleOf(item) }
+    }
+    chatPlaces.delete(chatId)
+  }
+  let cursor = 0
+  let previous = null
+  do {
+    const response = await chatLogPage(token, { limit: '100', cursor: String(cursor) })
+    if (response.status === 403) return { permission: 'forbidden', title: null }
+    if (!response.ok) throw new Error(`Could not load chat titles (${response.status}).`)
+    const page = await response.json()
+    for (const item of Array.isArray(page.items) ? page.items : []) {
+      if (!item?.id) continue
+      if (String(item.id) === chatId) {
+        if (!previous) rememberChatPlace(chatId, null)
+        else if (previous.recency_at) rememberChatPlace(chatId, { recency_at: String(previous.recency_at), id: String(previous.id) })
+        chatTitlePermission = 'allowed'
+        return { permission: 'allowed', title: chatTitleOf(item) }
       }
-      cursor = page.next_cursor
-    } while (cursor !== null && cursor !== undefined)
-    chatTitleCache = nextTitles
-    chatTitlePermission = 'allowed'
-    return { permission: 'allowed', titles: chatTitleCache }
-  })().finally(() => { chatTitlesPromise = null })
-  return chatTitlesPromise
+      previous = item
+    }
+    cursor = page.next_cursor
+  } while (cursor !== null && cursor !== undefined)
+  chatTitlePermission = 'allowed'
+  return { permission: 'allowed', title: null }
+}
+
+export async function loadChatTitle(token, chatId) {
+  if (chatTitlePermission === 'forbidden') return { permission: 'forbidden', title: null }
+  const key = String(chatId)
+  if (chatTitleLoads.has(key)) return chatTitleLoads.get(key)
+  const load = findChatTitle(token, key).finally(() => { chatTitleLoads.delete(key) })
+  chatTitleLoads.set(key, load)
+  return load
 }

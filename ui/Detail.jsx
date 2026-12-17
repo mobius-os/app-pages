@@ -7,7 +7,7 @@ import {
   stoppedShare,
   versionPath,
 } from '../domain.js'
-import { loadChatTitles } from '../storage.js'
+import { loadChatTitle } from '../storage.js'
 import {
   ARTIFACT_PREVIEW_FILENAME,
   artifactLinkPreviewMetadata,
@@ -161,9 +161,9 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
       return undefined
     }
     let active = true
-    loadChatTitles(token)
-      .then(({ permission, titles }) => {
-        if (active) setChatInfo({ permission, title: titles.get(String(record.chat_id)) || null })
+    loadChatTitle(token, record.chat_id)
+      .then(({ permission, title }) => {
+        if (active) setChatInfo({ permission, title: title || null })
       })
       .catch(() => {
         if (active) setChatInfo({ permission: 'error', title: null })
