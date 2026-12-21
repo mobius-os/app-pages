@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { friendlyLoadError, isValidProjectId } from '../domain.js'
 import { ArtifactCard } from './ArtifactCard.jsx'
 import { Empty, LoadError } from './Empty.jsx'
-import { reuseRecordList, reuseRecordMap } from './catalogSnapshot.js'
+import { knownCatalog, readFolder, reuseRecordList, reuseRecordMap } from './catalogSnapshot.js'
 import { SKILLS_ICON } from './skillIcon.js'
 import { pollWhileVisible } from './adaptivePoll.js'
 
@@ -44,30 +44,13 @@ function groupArtifacts(artifacts) {
   return groups
 }
 
-async function readFolder(storage, prefix) {
-  const entries = await storage.list(prefix, { includeContent: true })
-  const values = await Promise.all(entries.map(async (entry) => {
-    const path = entry?.path || (entry?.name ? `${prefix}${entry.name}` : null)
-    if (typeof path !== 'string' || !path.endsWith('.json')) return null
-    if (entry?.content !== undefined) {
-      if (typeof entry.content !== 'string') return entry.content
-      try {
-        return JSON.parse(entry.content)
-      } catch {
-        return null
-      }
-    }
-    return storage.getFresh(path).catch(() => null)
-  }))
-  return values.filter((value) => value && typeof value === 'object')
-}
-
 export function Gallery({ appId, storage, onOpen, inactive = false }) {
   const [artifacts, setArtifacts] = useState([])
   const [iconOk, setIconOk] = useState(true)
   const [shares, setShares] = useState(new Map())
   const [importable, setImportable] = useState(new Set())
   const [status, setStatus] = useState('loading')
+  const [partial, setPartial] = useState(false)
   const [error, setError] = useState('')
   const loadId = useRef(0)
   const loading = useRef(false)
@@ -80,27 +63,30 @@ export function Gallery({ appId, storage, onOpen, inactive = false }) {
     loading.current = true
     const id = ++loadId.current
     try {
-      const allRecords = await readFolder(storage, 'artifacts/')
+      const catalog = await readFolder(storage, 'artifacts/')
       // Sharing badges enrich the catalogue but never own it. If that folder
       // is temporarily unavailable, every artifact must still be accessible.
-      const shareRecords = await readFolder(storage, 'shares/').catch(() => [])
+      // A partly known shares folder still badges the shares it does know.
+      const shareRecords = (await readFolder(storage, 'shares/').catch(() => ({ records: [] }))).records
       if (id !== loadId.current) return
       // A record's own `id` is interpolated into storage paths and request URLs
       // downstream, and only deep-linked ids were validated before. Drop any
       // record whose id isn't a plain artifact id so a malformed one (e.g.
       // containing `../` or `?`) can never reshape a later authenticated read.
-      const records = allRecords.filter((value) => isValidProjectId(value?.id))
+      const known = knownCatalog(catalog.records.filter((value) => isValidProjectId(value?.id)), catalog.complete)
+      const records = known.records
       records.sort((a, b) => {
         const right = new Date(b.updated_at || b.created_at || 0).getTime()
         const left = new Date(a.updated_at || a.created_at || 0).getTime()
         return right - left
       })
-      const seen = JSON.stringify([records, shareRecords])
+      const seen = JSON.stringify([records, shareRecords, known.partial])
       const changed = seen !== lastSeen.current
       lastSeen.current = seen
       const nextShares = new Map(shareRecords.map((share) => [share.project_id, share]))
       setArtifacts((current) => reuseRecordList(current, records))
       setShares((current) => reuseRecordMap(current, nextShares))
+      setPartial(known.partial)
       setStatus('ready')
       setError('')
       // Projects enriches the gallery; a missing or older host never blocks Pages.
@@ -152,7 +138,7 @@ export function Gallery({ appId, storage, onOpen, inactive = false }) {
           </span>
           <div className="af-brand-copy">
             <h1>Pages</h1>
-            <p aria-live="polite">{status === 'loading' ? 'Loading your catalog…' : `${artifacts.length} ${artifacts.length === 1 ? 'page' : 'pages'} · ${versionCount} ${versionCount === 1 ? 'version' : 'versions'}${sharedCount ? ` · ${sharedCount} shared` : ''}`}</p>
+            <p aria-live="polite">{status === 'loading' ? 'Loading your catalog…' : `${artifacts.length} ${artifacts.length === 1 ? 'page' : 'pages'} · ${versionCount} ${versionCount === 1 ? 'version' : 'versions'}${sharedCount ? ` · ${sharedCount} shared` : ''}${partial ? ' · offline, list may be incomplete' : ''}`}</p>
           </div>
         </div>
       </header>

@@ -203,6 +203,17 @@ test('servers without next_before are still walked by offset', async t => {
   assert.deepEqual(urls.map(url => new URL(url, 'http://pages.test').searchParams.get('cursor')), ['0', '100', '200'])
 })
 
+test('a keyset that does not move forward is a broken listing, never the end of it', async t => {
+  const { loadChatTitle } = await freshStorage()
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls += 1
+    return Response.json({ items: [{ id: 'a', recency_at: '2026-12-17T00:00:00' }], next_before: { recency_at: '2026-12-17T00:00:00', id: 'a' } })
+  })
+  await assert.rejects(loadChatTitle('tok', 'missing'), /cursor/i)
+  assert.equal(calls, 2)
+})
+
 test('an origin still loading never reads as a deleted chat', async () => {
   const { originChatInfo } = await freshStorage()
   assert.deepEqual(originChatInfo('chat-1', null), { permission: 'loading', title: null })

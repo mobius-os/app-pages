@@ -104,9 +104,17 @@ export function makeStorage(appId, token) {
     return { synced: true }
   }
 
-  async function list(prefix = '', options = {}) {
-    if (runtime?.list) return runtime.list(prefix, options)
+  // complete:false is what this device knows of the folder: enough to show,
+  // never proof that anything else is absent.
+  async function listWithStatus(prefix = '', options = {}) {
+    if (runtime?.listWithStatus) {
+      const listing = await runtime.listWithStatus(prefix, options)
+      if (!Array.isArray(listing?.entries)) throw new Error('Incomplete folder listing.')
+      return { entries: listing.entries, complete: listing.complete === true || listing.source === 'legacy' }
+    }
+    if (runtime?.list) return { entries: await runtime.list(prefix, options), complete: true }
     const entries = []
+    const cursors = new Set()
     let cursor = null
     do {
       const params = new URLSearchParams({ limit: '500' })
@@ -115,10 +123,22 @@ export function makeStorage(appId, token) {
       const response = await fetch(`/api/storage/apps-list/${appId}/${prefix}?${params}`, { headers: auth })
       if (!response.ok) throw new Error(`Could not list ${prefix} (${response.status}).`)
       const page = await response.json()
-      entries.push(...(Array.isArray(page.entries) ? page.entries : []))
-      cursor = page.next_cursor || null
+      if (!Array.isArray(page?.entries)) throw new Error('Incomplete folder listing.')
+      entries.push(...page.entries)
+      cursor = page.next_cursor
+      if (cursor != null && cursor !== '') {
+        if (typeof cursor !== 'string' || cursors.has(cursor)) throw new Error('Invalid folder cursor.')
+        cursors.add(cursor)
+      }
     } while (cursor)
-    return entries
+    return { entries, complete: true }
+  }
+
+  // Callers that act on membership (the key list) need the whole folder.
+  async function list(prefix = '', options = {}) {
+    const listing = await listWithStatus(prefix, options)
+    if (!listing.complete) throw new Error('Incomplete folder listing.')
+    return listing.entries
   }
 
   function subscribe(path, callback) {
@@ -195,6 +215,7 @@ export function makeStorage(appId, token) {
     setBlob,
     remove,
     list,
+    listWithStatus,
     subscribe,
     removeFolder,
     publish,
@@ -230,14 +251,23 @@ const FORBIDDEN_CHAT_TITLE = Object.freeze({ permission: 'forbidden', title: nul
 
 // The next page of a newest-first walk. The platform's `next_before` keyset
 // cannot skip a chat when one ahead of it leaves the list between requests;
-// servers that predate it still page by offset.
-function nextChatLogPage(page) {
-  const before = page?.next_before
+// servers that predate it still page by offset. A continuation that does not
+// move forward is a broken listing, never the end of the list.
+function nextChatLogPage(page, params, seen) {
+  const before = page.next_before
   if (before?.recency_at && before?.id) {
-    return { limit: '100', before_recency: String(before.recency_at), before_id: String(before.id) }
+    const next = { limit: '100', before_recency: String(before.recency_at), before_id: String(before.id) }
+    const key = `${next.before_recency}\n${next.before_id}`
+    if (seen.has(key)) throw new Error('Invalid chat title cursor.')
+    seen.add(key)
+    return next
   }
-  const cursor = page?.next_cursor
-  return cursor === null || cursor === undefined ? null : { limit: '100', cursor: String(cursor) }
+  const cursor = page.next_cursor
+  if (cursor === null || cursor === undefined) return null
+  if (params.cursor === undefined || !Number.isSafeInteger(cursor) || cursor <= Number(params.cursor)) {
+    throw new Error('Invalid chat title cursor.')
+  }
+  return { limit: '100', cursor: String(cursor) }
 }
 
 // One chat's title from the redacted chat list. Missing (deleted or hidden)
@@ -259,6 +289,7 @@ async function findChatTitle(token, chatId, signal) {
   }
   let params = { limit: '100', cursor: '0' }
   let previous = null
+  const seen = new Set()
   while (params) {
     signal.throwIfAborted()
     if (chatTitlePermission === 'forbidden') return FORBIDDEN_CHAT_TITLE
@@ -266,7 +297,8 @@ async function findChatTitle(token, chatId, signal) {
     if (response.status === 403) return FORBIDDEN_CHAT_TITLE
     if (!response.ok) throw new Error(`Could not load chat titles (${response.status}).`)
     const page = await response.json()
-    for (const item of Array.isArray(page.items) ? page.items : []) {
+    if (!Array.isArray(page?.items)) throw new Error('Incomplete chat title listing.')
+    for (const item of page.items) {
       if (!item?.id) continue
       if (String(item.id) === chatId) {
         if (!previous) rememberChatPlace(chatId, null)
@@ -275,7 +307,7 @@ async function findChatTitle(token, chatId, signal) {
       }
       previous = item
     }
-    params = nextChatLogPage(page)
+    params = nextChatLogPage(page, params, seen)
   }
   return { permission: 'allowed', title: null }
 }
