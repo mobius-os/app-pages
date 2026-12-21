@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadChatTitles, makeStorage } from '../storage.js'
+import { loadChatTitle, makeStorage } from '../storage.js'
 import { knownCatalog, readFolder } from '../ui/catalogSnapshot.js'
 import { friendlyLoadError } from '../domain.js'
 
@@ -40,10 +40,9 @@ test('chat title refresh rejects broken pages, then recovers', async t => {
   const first = { items: [{ id: 'a', title: 'First' }], next_cursor: 100 }
   const last = { items: [{ id: 'b', title: 'Last' }], next_cursor: null }
   replies = [first, {}, last]
-  await assert.rejects(loadChatTitles('fixture'), /incomplete/i)
+  await assert.rejects(loadChatTitle('fixture', 'b'), /incomplete/i)
   replies = [first, last]
-  const { titles } = await loadChatTitles('fixture')
-  assert.deepEqual([...titles.values()], ['First', 'Last'])
+  assert.deepEqual(await loadChatTitle('fixture', 'b'), { permission: 'allowed', title: 'Last' })
 })
 
 test('older stores keep their original listing contract', async t => {
@@ -61,7 +60,7 @@ test('a chat cursor must progress even when each page has an items array', async
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     items: [], next_cursor: [100, 100, null][calls++],
   }))
-  await assert.rejects(loadChatTitles('fixture'), /cursor/i)
+  await assert.rejects(loadChatTitle('fixture', 'missing'), /cursor/i)
   assert.equal(calls, 2)
 })
 

@@ -1,5 +1,10 @@
-let chatTitleCache = new Map()
-let chatTitlesPromise = null
+// Where each origin chat sat in the newest-first chat list when it was last
+// found: the listing key of the chat just before it, or null when it led the
+// list. A later open asks for the one chat after that key and keeps the answer
+// only when it is the wanted chat, so the title is as fresh as a full walk.
+const CHAT_PLACE_LIMIT = 200
+const chatPlaces = new Map()
+const chatTitleLoads = new Map()
 let chatTitlePermission = 'unknown'
 
 async function responseDetail(response) {
@@ -222,37 +227,147 @@ export function makeStorage(appId, token) {
   }
 }
 
-export async function loadChatTitles(token) {
-  if (chatTitlePermission === 'forbidden') {
-    return { permission: 'forbidden', titles: chatTitleCache }
+async function chatLogPage(token, params, signal) {
+  const response = await fetch(`/api/chat-logs?${new URLSearchParams(params)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  })
+  // A denial is one-way: no lookup that started earlier may undo it.
+  if (response.status === 403) chatTitlePermission = 'forbidden'
+  return response
+}
+
+function rememberChatPlace(chatId, before) {
+  chatPlaces.delete(chatId)
+  chatPlaces.set(chatId, before)
+  if (chatPlaces.size > CHAT_PLACE_LIMIT) chatPlaces.delete(chatPlaces.keys().next().value)
+}
+
+function chatTitleOf(item) {
+  return String(item.title || 'Untitled chat')
+}
+
+const FORBIDDEN_CHAT_TITLE = Object.freeze({ permission: 'forbidden', title: null })
+
+// The next page of a newest-first walk. The platform's `next_before` keyset
+// cannot skip a chat when one ahead of it leaves the list between requests;
+// servers that predate it still page by offset. A continuation that does not
+// move forward is a broken listing, never the end of the list.
+function nextChatLogPage(page, params, seen) {
+  const before = page.next_before
+  if (before?.recency_at && before?.id) {
+    const next = { limit: '100', before_recency: String(before.recency_at), before_id: String(before.id) }
+    const key = `${next.before_recency}\n${next.before_id}`
+    if (seen.has(key)) throw new Error('Invalid chat title cursor.')
+    seen.add(key)
+    return next
   }
-  if (chatTitlesPromise) return chatTitlesPromise
-  chatTitlesPromise = (async () => {
-    let cursor = 0
-    const nextTitles = new Map()
-    do {
-      const params = new URLSearchParams({ limit: '100', cursor: String(cursor) })
-      const response = await fetch(`/api/chat-logs?${params}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-      if (response.status === 403) {
-        chatTitlePermission = 'forbidden'
-        return { permission: 'forbidden', titles: chatTitleCache }
+  const cursor = page.next_cursor
+  if (cursor === null || cursor === undefined) return null
+  if (params.cursor === undefined || !Number.isSafeInteger(cursor) || cursor <= Number(params.cursor)) {
+    throw new Error('Invalid chat title cursor.')
+  }
+  return { limit: '100', cursor: String(cursor) }
+}
+
+// The one chat after a remembered place, or null when that shortcut cannot
+// answer. The shortcut is optional: any ordinary failure to ask or to read
+// the answer is a miss, so the regular walk still runs. Cancellation and a
+// denial are not misses.
+async function probeChatPlace(token, chatId, before, signal) {
+  const params = before
+    ? { limit: '1', before_recency: before.recency_at, before_id: before.id }
+    : { limit: '1', cursor: '0' }
+  let page
+  try {
+    const response = await chatLogPage(token, params, signal)
+    if (response.status === 403) return FORBIDDEN_CHAT_TITLE
+    if (!response.ok) return null
+    page = await response.json()
+  } catch (error) {
+    if (signal.aborted) throw error
+    return null
+  }
+  const item = Array.isArray(page?.items) ? page.items[0] : null
+  return item && String(item.id) === chatId ? { permission: 'allowed', title: chatTitleOf(item) } : null
+}
+
+// One chat's title from the redacted chat list. Missing (deleted or hidden)
+// chats read as null exactly as before, after the whole list was walked.
+async function findChatTitle(token, chatId, signal) {
+  if (chatPlaces.has(chatId)) {
+    const found = await probeChatPlace(token, chatId, chatPlaces.get(chatId), signal)
+    if (found) return found
+    chatPlaces.delete(chatId)
+  }
+  let params = { limit: '100', cursor: '0' }
+  let previous = null
+  const seen = new Set()
+  while (params) {
+    signal.throwIfAborted()
+    if (chatTitlePermission === 'forbidden') return FORBIDDEN_CHAT_TITLE
+    const response = await chatLogPage(token, params, signal)
+    if (response.status === 403) return FORBIDDEN_CHAT_TITLE
+    if (!response.ok) throw new Error(`Could not load chat titles (${response.status}).`)
+    const page = await response.json()
+    if (!Array.isArray(page?.items)) throw new Error('Incomplete chat title listing.')
+    for (const item of page.items) {
+      if (!item?.id) continue
+      if (String(item.id) === chatId) {
+        if (!previous) rememberChatPlace(chatId, null)
+        else if (previous.recency_at) rememberChatPlace(chatId, { recency_at: String(previous.recency_at), id: String(previous.id) })
+        return { permission: 'allowed', title: chatTitleOf(item) }
       }
-      if (!response.ok) throw new Error(`Could not load chat titles (${response.status}).`)
-      const page = await response.json()
-      if (!Array.isArray(page?.items)) throw new Error('Incomplete chat title listing.')
-      if (page.next_cursor != null && (!Number.isSafeInteger(page.next_cursor) || page.next_cursor <= cursor)) {
-        throw new Error('Invalid chat title cursor.')
-      }
-      for (const item of page.items) {
-        if (item?.id) nextTitles.set(String(item.id), String(item.title || 'Untitled chat'))
-      }
-      cursor = page.next_cursor
-    } while (cursor !== null && cursor !== undefined)
-    chatTitleCache = nextTitles
-    chatTitlePermission = 'allowed'
-    return { permission: 'allowed', titles: chatTitleCache }
-  })().finally(() => { chatTitlesPromise = null })
-  return chatTitlesPromise
+      previous = item
+    }
+    params = nextChatLogPage(page, params, seen)
+  }
+  return { permission: 'allowed', title: null }
+}
+
+function abortReason(signal) {
+  return signal.reason ?? new DOMException('The chat title lookup was abandoned.', 'AbortError')
+}
+
+// Opens of one chat share one lookup. A reader that passes `signal` leaves
+// when it aborts; once every reader has left, the lookup stops paging instead
+// of walking the rest of the list for nobody. A denial observed by any lookup
+// wins over a result still in flight.
+export function loadChatTitle(token, chatId, { signal } = {}) {
+  if (chatTitlePermission === 'forbidden') return Promise.resolve(FORBIDDEN_CHAT_TITLE)
+  if (signal?.aborted) return Promise.reject(abortReason(signal))
+  const key = String(chatId)
+  let load = chatTitleLoads.get(key)
+  if (!load) {
+    const controller = new AbortController()
+    load = { controller, readers: 0 }
+    load.promise = findChatTitle(token, key, controller.signal)
+      .then(result => (chatTitlePermission === 'forbidden' ? FORBIDDEN_CHAT_TITLE : result))
+      .finally(() => { if (chatTitleLoads.get(key) === load) chatTitleLoads.delete(key) })
+    // Settles unobserved when every reader has left.
+    load.promise.catch(() => {})
+    chatTitleLoads.set(key, load)
+  }
+  load.readers += 1
+  if (!signal) return load.promise
+  const shared = load
+  return new Promise((resolve, reject) => {
+    const leave = () => {
+      reject(abortReason(signal))
+      shared.readers -= 1
+      if (shared.readers > 0) return
+      if (chatTitleLoads.get(key) === shared) chatTitleLoads.delete(key)
+      shared.controller.abort()
+    }
+    signal.addEventListener('abort', leave, { once: true })
+    shared.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', leave))
+  })
+}
+
+// The origin-chat state Detail shows for `chatId`: a result that belongs to
+// another (or no) chat is still loading, never a deleted chat.
+export function originChatInfo(chatId, info) {
+  if (!chatId) return { permission: 'allowed', title: null }
+  if (info?.chatId !== String(chatId)) return { permission: 'loading', title: null }
+  return { permission: info.permission, title: info.title || null }
 }
