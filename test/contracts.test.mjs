@@ -144,7 +144,7 @@ test('gallery preview enrichment cannot make the artifact catalogue unavailable'
   const gallery = await readSource('ui/Gallery.jsx')
   assert.match(
     gallery,
-    /readFolder\(storage, 'shares\/'\)\.catch\(\(\) => \[\]\)/,
+    /readFolder\(storage, 'shares\/'\)\.catch\(\(\) => \(\{ records: \[\] \}\)\)/,
     'sharing badges must fail open so records remain accessible',
   )
 

@@ -99,9 +99,17 @@ export function makeStorage(appId, token) {
     return { synced: true }
   }
 
-  async function list(prefix = '', options = {}) {
-    if (runtime?.list) return runtime.list(prefix, options)
+  // complete:false is what this device knows of the folder: enough to show,
+  // never proof that anything else is absent.
+  async function listWithStatus(prefix = '', options = {}) {
+    if (runtime?.listWithStatus) {
+      const listing = await runtime.listWithStatus(prefix, options)
+      if (!Array.isArray(listing?.entries)) throw new Error('Incomplete folder listing.')
+      return { entries: listing.entries, complete: listing.complete === true || listing.source === 'legacy' }
+    }
+    if (runtime?.list) return { entries: await runtime.list(prefix, options), complete: true }
     const entries = []
+    const cursors = new Set()
     let cursor = null
     do {
       const params = new URLSearchParams({ limit: '500' })
@@ -110,10 +118,22 @@ export function makeStorage(appId, token) {
       const response = await fetch(`/api/storage/apps-list/${appId}/${prefix}?${params}`, { headers: auth })
       if (!response.ok) throw new Error(`Could not list ${prefix} (${response.status}).`)
       const page = await response.json()
-      entries.push(...(Array.isArray(page.entries) ? page.entries : []))
-      cursor = page.next_cursor || null
+      if (!Array.isArray(page?.entries)) throw new Error('Incomplete folder listing.')
+      entries.push(...page.entries)
+      cursor = page.next_cursor
+      if (cursor != null && cursor !== '') {
+        if (typeof cursor !== 'string' || cursors.has(cursor)) throw new Error('Invalid folder cursor.')
+        cursors.add(cursor)
+      }
     } while (cursor)
-    return entries
+    return { entries, complete: true }
+  }
+
+  // Callers that act on membership (the key list) need the whole folder.
+  async function list(prefix = '', options = {}) {
+    const listing = await listWithStatus(prefix, options)
+    if (!listing.complete) throw new Error('Incomplete folder listing.')
+    return listing.entries
   }
 
   function subscribe(path, callback) {
@@ -190,6 +210,7 @@ export function makeStorage(appId, token) {
     setBlob,
     remove,
     list,
+    listWithStatus,
     subscribe,
     removeFolder,
     publish,
@@ -220,7 +241,11 @@ export async function loadChatTitles(token) {
       }
       if (!response.ok) throw new Error(`Could not load chat titles (${response.status}).`)
       const page = await response.json()
-      for (const item of Array.isArray(page.items) ? page.items : []) {
+      if (!Array.isArray(page?.items)) throw new Error('Incomplete chat title listing.')
+      if (page.next_cursor != null && (!Number.isSafeInteger(page.next_cursor) || page.next_cursor <= cursor)) {
+        throw new Error('Invalid chat title cursor.')
+      }
+      for (const item of page.items) {
         if (item?.id) nextTitles.set(String(item.id), String(item.title || 'Untitled chat'))
       }
       cursor = page.next_cursor
