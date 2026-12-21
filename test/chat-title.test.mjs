@@ -203,6 +203,68 @@ test('servers without next_before are still walked by offset', async t => {
   assert.deepEqual(urls.map(url => new URL(url, 'http://pages.test').searchParams.get('cursor')), ['0', '100', '200'])
 })
 
+test('a failed reopen shortcut still lets the normal walk find the title', async t => {
+  for (const failure of ['request', 'decode']) {
+    const { loadChatTitle } = await freshStorage()
+    let probing = false
+    const { urls } = chatLogs(t, 3557, {
+      intercept: async params => {
+        if (!probing || params.get('limit') !== '1') return undefined
+        if (failure === 'request') throw new TypeError('Failed to fetch')
+        return 'decode'
+      },
+    })
+    const { fetch: stub } = globalThis
+    globalThis.fetch = async (url, init) => {
+      const response = await stub(url, init)
+      return response === undefined || response.status !== 'decode' ? response
+        : { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected end of JSON input') } }
+    }
+    await loadChatTitle('tok', 'chat-01778')
+    probing = true
+    urls.length = 0
+    assert.deepEqual(await loadChatTitle('tok', 'chat-01778'), { permission: 'allowed', title: 'title 1778' }, failure)
+    assert.equal(urls.length, 1 + 18, failure)
+    globalThis.fetch = stub
+  }
+})
+
+test('leaving during the reopen shortcut does not start the normal walk', async t => {
+  const { loadChatTitle } = await freshStorage()
+  const held = gate()
+  let probing = false
+  const { urls } = chatLogs(t, 3557, {
+    intercept: async params => {
+      if (probing && params.get('limit') === '1') await held.opened
+      return undefined
+    },
+  })
+  await loadChatTitle('tok', 'chat-01778')
+  probing = true
+  urls.length = 0
+  const left = new AbortController()
+  const title = loadChatTitle('tok', 'chat-01778', { signal: left.signal })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  left.abort()
+  held.open()
+  await assert.rejects(title, { name: 'AbortError' })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(urls.length, 1)
+})
+
+test('a refused reopen shortcut reads as forbidden without walking', async t => {
+  const { loadChatTitle } = await freshStorage()
+  let probing = false
+  const { urls } = chatLogs(t, 3557, {
+    intercept: async params => (probing && params.get('limit') === '1' ? 403 : undefined),
+  })
+  await loadChatTitle('tok', 'chat-01778')
+  probing = true
+  urls.length = 0
+  assert.deepEqual(await loadChatTitle('tok', 'chat-01778'), { permission: 'forbidden', title: null })
+  assert.equal(urls.length, 1)
+})
+
 test('a keyset that does not move forward is a broken listing, never the end of it', async t => {
   const { loadChatTitle } = await freshStorage()
   let calls = 0

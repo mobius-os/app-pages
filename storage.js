@@ -270,21 +270,34 @@ function nextChatLogPage(page, params, seen) {
   return { limit: '100', cursor: String(cursor) }
 }
 
+// The one chat after a remembered place, or null when that shortcut cannot
+// answer. The shortcut is optional: any ordinary failure to ask or to read
+// the answer is a miss, so the regular walk still runs. Cancellation and a
+// denial are not misses.
+async function probeChatPlace(token, chatId, before, signal) {
+  const params = before
+    ? { limit: '1', before_recency: before.recency_at, before_id: before.id }
+    : { limit: '1', cursor: '0' }
+  let page
+  try {
+    const response = await chatLogPage(token, params, signal)
+    if (response.status === 403) return FORBIDDEN_CHAT_TITLE
+    if (!response.ok) return null
+    page = await response.json()
+  } catch (error) {
+    if (signal.aborted) throw error
+    return null
+  }
+  const item = Array.isArray(page?.items) ? page.items[0] : null
+  return item && String(item.id) === chatId ? { permission: 'allowed', title: chatTitleOf(item) } : null
+}
+
 // One chat's title from the redacted chat list. Missing (deleted or hidden)
 // chats read as null exactly as before, after the whole list was walked.
 async function findChatTitle(token, chatId, signal) {
   if (chatPlaces.has(chatId)) {
-    const before = chatPlaces.get(chatId)
-    const params = before
-      ? { limit: '1', before_recency: before.recency_at, before_id: before.id }
-      : { limit: '1', cursor: '0' }
-    const response = await chatLogPage(token, params, signal)
-    if (response.status === 403) return FORBIDDEN_CHAT_TITLE
-    if (response.ok) {
-      const page = await response.json()
-      const item = Array.isArray(page.items) ? page.items[0] : null
-      if (item && String(item.id) === chatId) return { permission: 'allowed', title: chatTitleOf(item) }
-    }
+    const found = await probeChatPlace(token, chatId, chatPlaces.get(chatId), signal)
+    if (found) return found
     chatPlaces.delete(chatId)
   }
   let params = { limit: '100', cursor: '0' }
