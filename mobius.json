@@ -54,5 +54,27 @@
       "@codemirror/view",
       "@openai/apps-sdk-ui/components/Icon"
     ]
+  },
+  "store": {
+    "category": "create",
+    "tagline": "Create interactive pages and polished reports.",
+    "description": "Browse, preview, version, and share the interactive pages and documents your agent builds in chat — and jump back to the chat that made each one.",
+    "keywords": [
+      "pages",
+      "interactive",
+      "html",
+      "canvas",
+      "preview",
+      "share",
+      "version history",
+      "documents"
+    ],
+    "screenshots": [
+      {
+        "src": "static/store/artifacts-screen.webp",
+        "alt": "Standalone Pages app screen",
+        "label": "See polished pages, live previews, and version history at a glance."
+      }
+    ]
   }
 }
