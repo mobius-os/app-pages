@@ -122,7 +122,7 @@ export function ShareSheet({
 
         <div className="af-share-primary">
           {!shared && (
-            <button className="af-btn af-btn-primary af-btn-block" type="button" onClick={() => onPublish(current)} disabled={busy}>
+            <button className="af-btn af-btn-primary" type="button" onClick={() => onPublish(current)} disabled={busy}>
               {busy ? 'Publishing…' : `Share version ${current}`}
             </button>
           )}

@@ -281,19 +281,25 @@ export const CSS = `
 .af-badge-shared { background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green-text, var(--green)); }
 
 /* mobius-ui:Button — app-owned. */
+/* Möbius's card action size (the question block's Submit): 36px, natural
+   width, never full width. A coarse pointer gets a 44px touch band; it uses
+   ::before because ::after carries the Options update dot. */
 .af-btn {
+  position: relative;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4375rem;
-  min-height: 2.75rem;
-  padding: 0.625rem 1rem;
-  border: 0;
-  border-radius: 0.625rem;
-  background: var(--surface-2, var(--surface));
+  width: fit-content;
+  min-height: var(--card-action-height, 36px);
+  padding: 0 var(--card-action-pad, 16px);
+  border: 1px solid var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent));
+  border-radius: var(--card-action-radius, 9px);
+  background: var(--btn-fill, var(--surface-2));
   color: var(--text);
   font-family: var(--font);
-  font-size: 0.875rem;
+  font-size: var(--card-action-font, 14px);
   line-height: 1.2;
   font-weight: 600;
   text-decoration: none;
@@ -303,21 +309,20 @@ export const CSS = `
 }
 .af-btn:active { transform: scale(0.97); }
 .af-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
-.af-btn-primary {
-  background: var(--btn-fill, var(--surface-2)); color: var(--text); font-weight: 700;
-  box-shadow: inset 0 0 0 1px var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent));
-}
-.af-btn-secondary { background: transparent; font-weight: 500; box-shadow: inset 0 0 0 1px var(--border); }
-.af-btn-ghost { background: transparent; }
-.af-btn-danger { background: var(--danger-fill, var(--danger)); color: var(--accent-fg); }
-.af-btn-danger-ghost { background: transparent; color: var(--danger-text, var(--danger)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, var(--border)); }
+@media (any-pointer: coarse) { .af-btn:not(.af-btn-icon)::before { content: ''; position: absolute; inset: -5px 0; } }
+.af-btn-secondary { background: transparent; border-color: var(--border); }
+.af-btn-ghost { background: transparent; border-color: transparent; }
+.af-btn-ghost:not(.af-btn-icon) { color: var(--muted); }
+.af-btn-danger { background: var(--danger-fill, var(--danger)); border-color: transparent; color: var(--accent-fg); }
+.af-btn-danger-ghost { background: transparent; border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); color: var(--danger-text, var(--danger)); }
 @media (hover: hover) {
   .af-btn-primary:hover:not(:disabled) { background: var(--btn-fill-hover, color-mix(in srgb, var(--surface-2) 88%, var(--text))); }
   .af-btn-secondary:hover:not(:disabled), .af-btn-ghost:hover:not(:disabled) { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); }
   .af-btn-danger-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 }
-.af-btn-icon { width: 2.75rem; padding: 0; flex: 0 0 auto; }
-.af-btn-block { width: 100%; box-sizing: border-box; }
+/* Icon-only: a 36px visible box inside a 44px hit area. */
+.af-btn-icon { width: 36px; height: 36px; margin: 4px; padding: 0; flex: 0 0 auto; }
+.af-btn-icon::before { content: ''; position: absolute; inset: -5px; }
 /* /mobius-ui:Button */
 
 /* mobius-ui:Empty — app-owned. */
@@ -393,8 +398,8 @@ export const CSS = `
 .af-header-action.has-update::after {
   content: '';
   position: absolute;
-  top: 0.45rem;
-  right: 0.45rem;
+  top: 0.25rem;
+  right: 0.25rem;
   width: 0.4375rem;
   height: 0.4375rem;
   border: 2px solid var(--surface);
@@ -563,14 +568,9 @@ export const CSS = `
 .af-share-preview figcaption strong { color: var(--text); font-size: 0.75rem; letter-spacing: 0.02em; }
 .af-share-url { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0 0; padding: 0.625rem 0.75rem; border: 1px solid var(--border); border-radius: 0.625rem; background: var(--surface-2); }
 .af-share-url span { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font: 500 0.75rem/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
-.af-share-primary { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
-.af-share-primary > .af-btn { flex: 1; }
-.af-share-maintenance { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; margin-top: 0.5rem; }
-.af-share-maintenance .af-btn { min-height: 2.25rem; padding-inline: 0.625rem; font-size: 0.75rem; }
+.af-share-primary { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.75rem; }
+.af-share-maintenance { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-top: 0.5rem; }
 .af-sheet-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 1.25rem; }
-.af-sheet-actions > .af-btn { flex: 1; }
-.af-sheet-actions.is-stacked { flex-direction: column; }
-.af-sheet-actions.is-stacked > .af-btn { flex: none; }
 .af-option-list { display: flex; flex-direction: column; margin-top: 0.75rem; }
 .af-option {
   display: flex;
