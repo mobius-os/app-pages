@@ -308,6 +308,16 @@ the app's Share sheet.
   one unescaped apostrophe closing a single-quoted string stops the whole
   inline `<script>` from running and the page renders blank. Before publishing
   a page with non-trivial inline JS, syntax-check it (recipe below).
+- **In-page navigation.** For slides, tabs or other in-page routing, keep the
+  state in JavaScript and leave the address alone. The preview document is
+  `about:srcdoc` but resolves relative URLs against the Pages app's address, so
+  `history.pushState` and `replaceState` throw a `SecurityError` for a relative
+  URL such as `'#3'`. A click on `<a href="#x">` only scrolls there: no
+  `hashchange` fires and `:target` never matches. Set `location.hash` only when
+  the partner wants Back to step through views: changes after load can add
+  history entries, while writes during startup may replace the current one, so
+  don't promise that Back visits every view. `pushState` without a URL adds an
+  entry too, and the browser's address bar still does not show the view.
 - **Lean.** Keep the file well under 50 MB (large `data:` assets count) — the
   storage tree is capped at 1 GB; prefer SVG and generated canvas over big
   base64 blobs.
