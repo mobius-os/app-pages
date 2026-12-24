@@ -39,10 +39,14 @@ export const CSS = `
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+  scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
+.af-scroll::-webkit-scrollbar,
+.af-detail-scroll::-webkit-scrollbar,
+.af-sheet::-webkit-scrollbar,
+.af-version-sheet-list::-webkit-scrollbar { display: none; }
+.af-sheet, .af-version-sheet-list { scrollbar-width: none; }
 .af-page,
 .af-detail-page {
   width: 100%;
@@ -83,13 +87,13 @@ export const CSS = `
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  background: var(--accent-dim);
-  color: var(--accent);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
 }
 .af-mark { width: 2.75rem; height: 2.75rem; background: transparent; }
 .af-mark img { width: 100%; height: 100%; object-fit: contain; }
 .af-mark-fallback { width: 2.125rem; height: 2.125rem; display: grid; place-items: center; border-radius: 0.5rem;
-  background: var(--accent-dim); color: var(--accent); font-size: 0.875rem; font-weight: 750; }
+  background: var(--surface-2, var(--surface)); color: var(--text); font-size: 0.875rem; font-weight: 750; }
 .af-brand-copy { min-width: 0; }
 .af-brand-copy h1,
 .af-detail-heading h1,
@@ -115,9 +119,9 @@ export const CSS = `
   cursor: pointer;
   touch-action: manipulation;
 }
-.af-detail-heading:hover { background: var(--accent-dim); }
+@media (hover: hover) { .af-detail-heading:hover { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
 .af-detail-heading h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; line-height: 1.25; font-weight: 680; }
-.af-detail-heading span { display: block; margin-top: 0.125rem; color: var(--muted); font: 500 0.6875rem/1 var(--mono); }
+.af-detail-heading span { display: block; margin-top: 0.125rem; color: var(--muted); font: 500 0.75rem/1.1 var(--mono); }
 /* /mobius-ui:Header */
 
 .af-history { display: grid; gap: 1.5rem; }
@@ -127,9 +131,8 @@ export const CSS = `
   gap: 0.75rem;
   margin-bottom: 1.25rem;
   padding: 0.75rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
   border-radius: 0.875rem;
-  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  background: var(--surface);
 }
 .af-skill-note-icon {
   width: 2.25rem;
@@ -141,12 +144,12 @@ export const CSS = `
 .af-skill-note strong,
 .af-skill-note span { display: block; }
 .af-skill-note strong { font-size: 0.8125rem; line-height: 1.3; }
-.af-skill-note div > span { margin-top: 0.1875rem; color: var(--muted); font-size: 0.6875rem; line-height: 1.45; }
+.af-skill-note div > span { margin-top: 0.1875rem; color: var(--muted); font-size: 0.75rem; line-height: 1.45; }
 .af-date-group { min-width: 0; }
 .af-date-group > h2 {
   margin: 0 0 0.625rem;
   color: var(--muted);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1.2;
   font-weight: 760;
   letter-spacing: 0.09em;
@@ -170,7 +173,7 @@ export const CSS = `
   transition: border-color 160ms cubic-bezier(0.25, 1, 0.5, 1), background 160ms cubic-bezier(0.25, 1, 0.5, 1), transform 100ms cubic-bezier(0.25, 1, 0.5, 1);
   contain: layout paint style;
 }
-.af-card:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); background: color-mix(in srgb, var(--accent) 4%, var(--surface)); }
+@media (hover: hover) { .af-card:hover { border-color: color-mix(in srgb, var(--text) 22%, var(--border)); } }
 .af-card:active { transform: scale(0.992); }
 .af-card-preview {
   position: relative;
@@ -178,9 +181,7 @@ export const CSS = `
   height: 10rem;
   overflow: hidden;
   border-bottom: 1px solid var(--border);
-  background:
-    radial-gradient(circle at 76% 14%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 34%),
-    var(--surface-2);
+  background: var(--surface-2);
   pointer-events: none;
   isolation: isolate;
 }
@@ -255,7 +256,7 @@ export const CSS = `
   background: var(--surface); border: 1px solid var(--border); border-radius: 0.5rem;
 }
 .af-card-actions button { min-height: 44px; padding: 0.5rem 0.75rem; border: 0; border-radius: 0.25rem; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
-.af-card-actions button:hover, .af-card-options:hover { background: var(--surface-2); }
+@media (hover: hover) { .af-card-actions button:hover, .af-card-options:hover { background: var(--surface-2); } }
 .af-card-actions button:focus-visible, .af-card-options:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .af-card-actions button:disabled { opacity: 0.6; cursor: wait; }
 .af-card-actions p { margin: 0.375rem; max-width: 28ch; font-size: 0.8125rem; color: var(--text); }
@@ -270,14 +271,14 @@ export const CSS = `
   min-height: 1.5rem;
   padding: 0.1875rem 0.5rem;
   border-radius: 999px;
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   line-height: 1;
   font-weight: 650;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .af-chip { background: var(--surface-2); color: var(--muted); }
-.af-badge-shared { background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green); }
+.af-badge-shared { background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green-text, var(--green)); }
 
 /* mobius-ui:Button — app-owned. */
 .af-btn {
@@ -287,30 +288,34 @@ export const CSS = `
   gap: 0.4375rem;
   min-height: 2.75rem;
   padding: 0.625rem 1rem;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 0.625rem;
-  background: var(--surface);
+  background: var(--surface-2, var(--surface));
   color: var(--text);
   font-family: var(--font);
   font-size: 0.875rem;
   line-height: 1.2;
-  font-weight: 650;
+  font-weight: 600;
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background 140ms cubic-bezier(0.25, 1, 0.5, 1), border-color 140ms cubic-bezier(0.25, 1, 0.5, 1), transform 100ms cubic-bezier(0.25, 1, 0.5, 1), opacity 140ms ease;
+  transition: background 140ms cubic-bezier(0.25, 1, 0.5, 1), transform 100ms cubic-bezier(0.25, 1, 0.5, 1), opacity 140ms ease;
 }
-.af-btn:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .af-btn:active { transform: scale(0.97); }
 .af-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
-.af-btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-.af-btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-.af-btn-secondary { background: var(--surface-2); }
-.af-btn-ghost { background: transparent; border-color: transparent; }
-.af-btn-ghost:hover { background: var(--accent-dim); border-color: transparent; }
-.af-btn-danger { background: var(--danger); border-color: var(--danger); color: var(--accent-fg); }
-.af-btn-danger-ghost { background: transparent; border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); color: var(--danger); }
-.af-btn-danger-ghost:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); border-color: var(--danger); }
+.af-btn-primary {
+  background: var(--btn-fill, var(--surface-2)); color: var(--text); font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent));
+}
+.af-btn-secondary { background: transparent; font-weight: 500; box-shadow: inset 0 0 0 1px var(--border); }
+.af-btn-ghost { background: transparent; }
+.af-btn-danger { background: var(--danger-fill, var(--danger)); color: var(--accent-fg); }
+.af-btn-danger-ghost { background: transparent; color: var(--danger-text, var(--danger)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, var(--border)); }
+@media (hover: hover) {
+  .af-btn-primary:hover:not(:disabled) { background: var(--btn-fill-hover, color-mix(in srgb, var(--surface-2) 88%, var(--text))); }
+  .af-btn-secondary:hover:not(:disabled), .af-btn-ghost:hover:not(:disabled) { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); }
+  .af-btn-danger-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+}
 .af-btn-icon { width: 2.75rem; padding: 0; flex: 0 0 auto; }
 .af-btn-block { width: 100%; box-sizing: border-box; }
 /* /mobius-ui:Button */
@@ -337,14 +342,13 @@ export const CSS = `
   width: 4rem;
   height: 4rem;
   margin-bottom: 0.5rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
   border-radius: 1rem;
-  background: var(--accent-dim);
-  color: var(--accent);
+  background: var(--surface-2, var(--surface));
+  color: var(--text);
   font-size: 1.5rem;
   font-weight: 750;
 }
-.af-empty-mark.is-error { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+.af-empty-mark.is-error { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger-text, var(--danger)); }
 .af-empty-title { margin: 0; color: var(--text); font-size: 1.125rem; line-height: 1.3; font-weight: 720; }
 .af-empty-text { max-width: 38ch; margin: 0 0 0.875rem; font-size: 0.9375rem; line-height: 1.6; text-wrap: pretty; }
 /* /mobius-ui:Empty */
@@ -439,7 +443,7 @@ export const CSS = `
 }
 .af-preview-error strong { color: var(--text); font-size: 1rem; }
 .af-preview-error p { max-width: 42ch; margin: 0 0 0.625rem; font-size: 0.875rem; line-height: 1.5; }
-.af-preview-error-mark { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin-bottom: 0.25rem; border-radius: 50%; background: color-mix(in srgb, var(--danger) 11%, transparent); color: var(--danger); font-weight: 750; }
+.af-preview-error-mark { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin-bottom: 0.25rem; border-radius: 50%; background: color-mix(in srgb, var(--danger) 11%, transparent); color: var(--danger-text, var(--danger)); font-weight: 750; }
 
 .af-detail-meta { padding: 1.25rem 0; border-bottom: 1px solid var(--border-light); }
 .af-detail-description { max-width: 65ch; margin: 0 0 0.875rem; color: color-mix(in srgb, var(--text) 78%, var(--muted)); font-size: 1rem; line-height: 1.6; text-wrap: pretty; }
@@ -466,8 +470,8 @@ export const CSS = `
   transition: background 140ms cubic-bezier(0.25, 1, 0.5, 1), opacity 140ms ease;
 }
 .af-action:last-child { border-bottom: 0; }
-.af-action:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.af-action:active { background: var(--accent-dim); }
+@media (hover: hover) { .af-action:hover { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
+.af-action:active { background: var(--surface-2, var(--surface)); }
 .af-action.is-disabled { opacity: 0.55; cursor: default; }
 .af-action-icon { width: 2.5rem; height: 2.5rem; border-radius: 0.6875rem; }
 .af-action > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 0.1875rem; }
@@ -490,7 +494,7 @@ export const CSS = `
   cursor: pointer;
 }
 .af-disc > summary::-webkit-details-marker { display: none; }
-.af-disc-count { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; padding-inline: 0.25rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 0.6875rem; font-variant-numeric: tabular-nums; }
+.af-disc-count { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; padding-inline: 0.25rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .af-disc-chevron { margin-left: auto; color: var(--muted); transition: transform 180ms cubic-bezier(0.25, 1, 0.5, 1); }
 .af-disc[open] .af-disc-chevron { transform: rotate(180deg); }
 .af-timeline { padding: 0 0.75rem 0.75rem; }
@@ -506,7 +510,7 @@ export const CSS = `
   font-family: var(--font);
   cursor: pointer;
 }
-.af-version:hover .af-version-content { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+@media (hover: hover) { .af-version:hover .af-version-content { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
 .af-version-rail { position: relative; display: flex; width: 2rem; justify-content: center; flex: 0 0 auto; }
 .af-version-rail::after { position: absolute; top: 1.5rem; bottom: -1rem; width: 1px; background: var(--border); content: ""; }
 .af-version:last-child .af-version-rail::after { display: none; }
@@ -515,7 +519,7 @@ export const CSS = `
 .af-version-content { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 0.25rem; margin-left: 0.25rem; padding: 0.125rem 0.5rem 0.5rem; border-radius: 0.5rem; transition: background 140ms ease; }
 .af-version-title { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; line-height: 1.3; font-weight: 650; }
 .af-version-note { color: color-mix(in srgb, var(--text) 76%, var(--muted)); font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; }
-.af-version-meta { color: var(--muted); font-size: 0.6875rem; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.af-version-meta { color: var(--muted); font-size: 0.75rem; line-height: 1.3; font-variant-numeric: tabular-nums; }
 /* /mobius-ui:Disclosure */
 
 /* mobius-ui:Sheet — app-owned. */
@@ -553,10 +557,10 @@ export const CSS = `
 .af-share-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
 .af-share-heading p { margin: 0.375rem 0 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; text-wrap: pretty; }
 .af-share-close { flex: 0 0 auto; margin: -0.3125rem -0.375rem 0 0; }
-.af-share-preview { overflow: hidden; margin: 1rem 0 0; border: 1px solid var(--border); border-radius: 0.875rem; background: var(--surface-2); box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, var(--text) 8%, transparent); }
+.af-share-preview { overflow: hidden; margin: 1rem 0 0; border: 1px solid var(--border); border-radius: 0.875rem; background: var(--surface-2); }
 .af-share-preview img { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 630; object-fit: cover; }
 .af-share-preview figcaption { display: flex; align-items: center; justify-content: space-between; padding: 0.625rem 0.75rem; border-top: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: 0.75rem; }
-.af-share-preview figcaption strong { color: var(--text); font-size: 0.6875rem; letter-spacing: 0.02em; }
+.af-share-preview figcaption strong { color: var(--text); font-size: 0.75rem; letter-spacing: 0.02em; }
 .af-share-url { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0 0; padding: 0.625rem 0.75rem; border: 1px solid var(--border); border-radius: 0.625rem; background: var(--surface-2); }
 .af-share-url span { flex: 1; min-width: 0; overflow: hidden; color: var(--text); font: 500 0.75rem/1.4 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 .af-share-primary { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
@@ -584,15 +588,15 @@ export const CSS = `
   cursor: pointer;
   touch-action: manipulation;
 }
-.af-option:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+@media (hover: hover) { .af-option:hover:not(:disabled) { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
 .af-option:disabled { opacity: 0.5; cursor: default; }
 .af-option:last-child { border-bottom: 0; }
 .af-option > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 0.1875rem; }
 .af-option strong { font-size: 0.9375rem; line-height: 1.3; font-weight: 660; }
 .af-option small { color: var(--muted); font-size: 0.75rem; line-height: 1.35; }
-.af-option-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; flex: 0 0 auto; border-radius: 0.6875rem; background: var(--surface-2); color: var(--accent); }
-.af-option.is-danger { color: var(--danger); }
-.af-option.is-danger .af-option-icon { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+.af-option-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; flex: 0 0 auto; border-radius: 0.6875rem; background: var(--surface-2); color: var(--text); }
+.af-option.is-danger { color: var(--danger-text, var(--danger)); }
+.af-option.is-danger .af-option-icon { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger-text, var(--danger)); }
 @keyframes af-fade-in { from { opacity: 0; } }
 @keyframes af-sheet-in { from { opacity: 0.75; transform: translateY(1.5rem); } }
 /* /mobius-ui:Sheet */
@@ -607,7 +611,7 @@ export const CSS = `
   max-width: 34rem;
   margin-inline: auto;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border);
   border-radius: 0.75rem;
   background: var(--surface);
   color: var(--text);
