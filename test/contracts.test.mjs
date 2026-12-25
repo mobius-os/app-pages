@@ -40,20 +40,41 @@ test('source view delegates immutable HTML to a read-only CodeMirror surface', a
 test('artifact detail is the single full-height preview surface', async () => {
   const detail = await readSource('ui/Detail.jsx')
   const theme = await readSource('theme.js')
-  assert.match(detail, /<main className="af-artifact-stage">/)
+  assert.match(detail, /className="af-detail"\s+width="wide"\s+bodyClassName="af-artifact-stage"/)
   assert.match(detail, /onShare=\{\(\) => \{[\s\S]*?setOptionsOpen\(false\)[\s\S]*?setShareOpen\(true\)/)
   assert.doesNotMatch(detail, /toggleFullscreen|artifact-preview|ExpandIcon/)
   assert.doesNotMatch(detail, /Reload preview|Version v\{previewVersion\}|af-preview-toolbar/)
-  assert.match(detail, /aria-label="Preview"[\s\S]*?<EyeIcon/)
-  assert.match(detail, /aria-label="Source"[\s\S]*?<CodeIcon/)
+  assert.match(detail, /\{ value: 'preview', label: 'Preview' \},\s*\{ value: 'source', label: 'Source' \}/)
+  assert.match(detail, /<SegmentedControl label="Page view" options=\{PAGE_VIEWS\} value=\{viewMode\} onChange=\{setViewMode\} \/>/)
   assert.match(theme, /\.af-artifact-stage\s*\{[\s\S]*?flex:\s*1;[\s\S]*?min-height:\s*0;/)
   assert.doesNotMatch(theme, /\.af-preview-shell\.is-fullscreen/)
 })
 
-test('artifact detail chrome uses the same wide, left-led composition as map detail', async () => {
+test('the list and an open page share the kit frame and one wide column', async () => {
+  const gallery = await readSource('ui/Gallery.jsx')
+  const detail = await readSource('ui/Detail.jsx')
+  assert.match(gallery, /<AppShell\s+width="wide"/)
+  assert.equal(detail.match(/<AppShell\b[^>]*?width="wide"/g)?.length, 3, 'loading, unavailable and open')
+  assert.equal(detail.match(/back=\{back\}/g)?.length, 3, 'every state has the same named way back')
+  assert.match(detail, /const back = \{ label: 'Pages', onClick: onClose \}/)
+})
+
+test('an open page covers the list in every state', async () => {
+  // A missing page used to render below the fold while the list stayed inert.
+  const detail = await readSource('ui/Detail.jsx')
   const theme = await readSource('theme.js')
-  assert.match(theme, /\.af-detail-heading\s*\{[\s\S]*?text-align:\s*left;/)
-  assert.match(theme, /\.af-detail-header\s*\{ width:\s*min\(100%,\s*74rem\); \}/)
+  assert.equal(detail.match(/className="af-detail"/g)?.length, 3)
+  assert.match(theme, /\.af-gallery \{ isolation: isolate; \}/)
+})
+
+test('what happens while a dialog stays open is said inside it', async () => {
+  // A modal dialog covers the toasts.
+  const detail = await readSource('ui/Detail.jsx')
+  const sheets = await readSource('ui/ShareSheet.jsx')
+  assert.equal(detail.match(/notice=\{notice\}/g)?.length, 3)
+  assert.match(detail, /showNotice\('Public link copied\.', 'success'\)/)
+  assert.match(detail, /setOptionsOpen\(false\)\n\s+showToast\('Copied\.', 'success'\)/)
+  assert.match(sheets, /role="alert">\{notice\.message\}/)
 })
 
 test('manifest keeps the Pages system prompt wiring', async () => {
@@ -161,7 +182,11 @@ test('eligible builder pages expose one accessible Add to Projects action', asyn
   assert.match(gallery, /projects\?\.importSources\?\.\(\)\.catch\(\(\) => \[\]\)/)
   assert.match(gallery, /canImport=\{importable\.has\(String\(artifact\.id\)\)\}/)
   assert.match(gallery, /await window\.mobius\.projects\.importSource\(artifact\.id\)/)
-  assert.match(card, /aria-label=\{`Actions for \$\{artifact\.title \|\| 'page'\}`\}/)
+  assert.match(card, /label=\{`Actions for \$\{artifact\.title \|\| 'page'\}`\}/)
+  // The menu button has to sit above the target that covers the whole card.
+  const theme = await readSource('theme.js')
+  const layer = (name) => Number(theme.match(new RegExp(`\\.${name} \\{[^}]*z-index: (\\d+)`))?.[1])
+  assert.ok(layer('af-card-options') > layer('af-card-open'), 'the card target must not cover its menu button')
   assert.match(card, /onContextMenu=\{openMenu\}/)
   assert.match(card, /setTimeout\(\(\) => \{ suppressClick\.current = true; setMenu\(true\) \}, 550\)/)
   assert.match(card, /Add to Projects/)
