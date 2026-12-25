@@ -1,5 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AppHeader,
+  AppShell,
+  Button,
+  ContentContainer,
+  ErrorState,
+  IconButton,
+  PageHeader,
+  SegmentedControl,
+  Skeleton,
+  ToastProvider,
+  useToast,
+} from '@mobius/ui'
+import {
   artifactFilename,
   injectArtifactStorageShim,
   shareNeedsUpdate,
@@ -22,13 +35,12 @@ import { copyPlainText } from './clipboard.js'
 import { createDetailSync } from './detailSync.js'
 import { removePageStorage } from './deletePage.js'
 import { pollWhileVisible } from './adaptivePoll.js'
-import {
-  ArrowLeftIcon,
-  CodeIcon,
-  EyeIcon,
-  MoreIcon,
-  ReloadIcon,
-} from './Icons.jsx'
+import { ChevronDownIcon, MoreIcon } from './Icons.jsx'
+
+const PAGE_VIEWS = [
+  { value: 'preview', label: 'Preview' },
+  { value: 'source', label: 'Source' },
+]
 
 function postToShell(message) {
   window.parent.postMessage(message, '*')
@@ -51,7 +63,12 @@ function shareFailureMessage(error, fallback) {
   return error?.message || fallback
 }
 
-export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, onDeleted }) {
+/* The toasts live above the screen, so the screen itself can call them. */
+export function Detail(props) {
+  return <ToastProvider duration={3200}><DetailScreen {...props} /></ToastProvider>
+}
+
+function DetailScreen({ artifactId, storage, token, onPreviewFrame, onClose, onDeleted }) {
   const [record, setRecord] = useState(null)
   const [share, setShare] = useState(null)
   const [shareKnown, setShareKnown] = useState(false)
@@ -65,19 +82,17 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [busy, setBusy] = useState('')
-  const [toast, setToast] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const toast = useToast()
   const [chatTitleResult, setChatTitleResult] = useState(null)
   const detailSyncRef = useRef(null)
 
-  const showToast = useCallback((message, tone = '') => {
-    setToast({ message, tone, key: Date.now() })
-  }, [])
+  const showToast = useCallback((message, tone) => { toast.show(message, { tone }) }, [toast])
+  // For what happens while a dialog stays open: the dialog shows it itself.
+  const showNotice = useCallback((message, tone) => { setNotice({ message, tone }) }, [])
 
-  useEffect(() => {
-    if (!toast) return undefined
-    const timer = window.setTimeout(() => setToast(null), 3200)
-    return () => window.clearTimeout(timer)
-  }, [toast])
+  // A dialog opens and closes without the last one's message.
+  useEffect(() => { setNotice(null) }, [shareOpen, optionsOpen, deleteOpen])
 
   useEffect(() => {
     setStatus('loading')
@@ -127,7 +142,7 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
       onRecord: acceptRecord,
       onRecordError: (error) => {
         setStatus('error')
-        showToast(error?.message || 'Page could not be loaded.', 'error')
+        showToast(error?.message || 'Page could not be loaded.', 'danger')
       },
       onShare: acceptShare,
       onRecoveredShare: (recovered) => {
@@ -272,12 +287,12 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
         url: result.public_url || result.url,
       })
       reflectLocalShare(next)
-      showToast(updating ? `Shared version updated to v${version}.` : 'Public link created.', 'success')
+      showNotice(updating ? `Shared version updated to v${version}.` : 'Public link created.', 'success')
       try {
         await storage.setJSON(`shares/${record.id}.json`, next)
       } catch { /* live + recoverable from the token hint; nothing to undo */ }
     } catch (error) {
-      showToast(shareFailureMessage(error, 'Page could not be shared.'), 'error')
+      showNotice(shareFailureMessage(error, 'Page could not be shared.'), 'danger')
     } finally {
       setBusy('')
     }
@@ -293,12 +308,12 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
       // that is already gone.
       const next = stoppedShare(share)
       reflectLocalShare(next)
-      showToast('Public link removed.', 'success')
+      showNotice('Public link removed.', 'success')
       try {
         await storage.setJSON(`shares/${record.id}.json`, next)
       } catch { /* the link is down; a stale record self-heals on next load */ }
     } catch (error) {
-      showToast(shareFailureMessage(error, 'Sharing could not be stopped.'), 'error')
+      showNotice(shareFailureMessage(error, 'Sharing could not be stopped.'), 'danger')
     } finally {
       setBusy('')
     }
@@ -308,9 +323,9 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
     const url = publicShare?.url
     if (!url) return
     if (await copyPlainText(url)) {
-      showToast('Public link copied.', 'success')
+      showNotice('Public link copied.', 'success')
     } else {
-      showToast('Copy is unavailable. Open the page and copy its address.', 'error')
+      showNotice('Copy is unavailable. Open the page and copy its address.', 'danger')
     }
   }
 
@@ -328,7 +343,7 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
       setOptionsOpen(false)
       showToast('Copied.', 'success')
     } catch {
-      showToast('Copy is unavailable. Switch to Source and select the HTML.', 'error')
+      showNotice('Copy is unavailable. Switch to Source and select the HTML.', 'danger')
     } finally {
       setBusy('')
     }
@@ -354,7 +369,7 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
       setOptionsOpen(false)
       showToast('Download started.', 'success')
     } catch (error) {
-      showToast(error?.message || 'HTML could not be downloaded.', 'error')
+      showNotice(error?.message || 'HTML could not be downloaded.', 'danger')
     } finally {
       setBusy('')
     }
@@ -368,7 +383,7 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
         try {
           await storage.unpublish(record.id)
         } catch {
-          showToast('Couldn\'t revoke the public link \u2014 try again', 'error')
+          showNotice('Couldn\'t revoke the public link \u2014 try again', 'danger')
           setBusy('')
           return
         }
@@ -376,34 +391,44 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
       await removePageStorage(storage, record.id)
       onDeleted(record.id)
     } catch (error) {
-      showToast(error?.message || 'Page could not be deleted.', 'error')
+      showNotice(error?.message || 'Page could not be deleted.', 'danger')
       setBusy('')
     }
   }
 
   function openOriginChat() {
     if (!record?.chat_id) {
-      showToast('The origin chat is no longer available.')
+      showNotice('The origin chat is no longer available.')
       return
     }
     if (chatInfo.permission === 'allowed' && !chatInfo.title) {
-      showToast('The origin chat was deleted.')
+      showNotice('The origin chat was deleted.')
       return
     }
     setOptionsOpen(false)
     postToShell({ type: 'moebius:open-chat', chatId: record.chat_id })
   }
 
+  const back = { label: 'Pages', onClick: onClose }
+
   if (status === 'loading') {
-    return <div className="af-detail-loading"><div className="af-skeleton af-skeleton-title" /><div className="af-skeleton af-skeleton-window" /></div>
+    return (
+      <AppShell className="af-detail" width="wide" bodyClassName="af-artifact-stage" header={<AppHeader back={back} />}>
+        <div className="af-stage-loading" role="status" aria-label="Loading page"><Skeleton height="100%" radius={0} /></div>
+      </AppShell>
+    )
   }
 
   if (status === 'missing' || status === 'error' || !record) {
     return (
-      <div className="af-view">
-        <header className="af-detail-header"><button className="af-btn af-btn-icon af-btn-ghost" type="button" onClick={onClose} aria-label="Back to pages"><ArrowLeftIcon /></button><h1>Page unavailable</h1></header>
-        <div className="af-empty"><div className="af-empty-mark is-error">!</div><h2 className="af-empty-title">This page could not be found</h2><p className="af-empty-text">It may have been deleted while the catalog was open.</p><button className="af-btn af-btn-secondary" type="button" onClick={onClose}>Back to pages</button></div>
-      </div>
+      <AppShell className="af-detail" width="wide" header={<AppHeader back={back} />}>
+        <ContentContainer>
+          <PageHeader large title="Page unavailable" />
+          <ErrorState title="This page could not be found" actions={<Button onClick={onClose}>Back to pages</Button>}>
+            It may have been deleted while the catalog was open.
+          </ErrorState>
+        </ContentContainer>
+      </AppShell>
     )
   }
 
@@ -418,21 +443,28 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
         : chatInfo.title
 
   return (
-    <div className="af-view af-detail">
-      <header className="af-detail-header">
-        <button className="af-btn af-btn-icon af-btn-ghost" type="button" onClick={onClose} aria-label="Back to pages"><ArrowLeftIcon /></button>
-        <button className="af-detail-heading" type="button" onClick={() => setVersionsOpen(true)} aria-label={`Choose page version, currently ${previewVersion}`}>
-          <h1>{record.title || 'Untitled page'}</h1>
-          <span>{previewVersion === currentVersion ? `v${currentVersion}` : `Viewing v${previewVersion}`}</span>
-        </button>
-        <div className="af-view-toggle" role="group" aria-label="Page view">
-          <button className={viewMode === 'preview' ? 'is-active' : ''} type="button" aria-pressed={viewMode === 'preview'} aria-label="Preview" title="Preview" onClick={() => setViewMode('preview')}><EyeIcon size={20} /></button>
-          <button className={viewMode === 'source' ? 'is-active' : ''} type="button" aria-pressed={viewMode === 'source'} aria-label="Source" title="Source" onClick={() => setViewMode('source')}><CodeIcon size={20} /></button>
-        </div>
-        <button className={`af-btn af-btn-icon af-btn-ghost af-header-action${needsUpdate ? ' has-update' : ''}`} type="button" onClick={() => setOptionsOpen(true)} aria-label="Page options"><MoreIcon /></button>
-      </header>
-
-      <main className="af-artifact-stage">
+    <AppShell
+      className="af-detail"
+      width="wide"
+      bodyClassName="af-artifact-stage"
+      header={(
+        <AppHeader
+          back={back}
+          actions={<>
+            <SegmentedControl label="Page view" options={PAGE_VIEWS} value={viewMode} onChange={setViewMode} />
+            <IconButton className="af-options" label="Page options" data-update={needsUpdate ? '' : undefined} onClick={() => setOptionsOpen(true)} icon={<MoreIcon />} />
+          </>}
+        >
+          <h1 className="af-detail-heading">
+            <button type="button" onClick={() => setVersionsOpen(true)} aria-label={`${record.title || 'Untitled page'}. Choose page version, currently ${previewVersion}`}>
+              <span className="af-detail-title">{record.title || 'Untitled page'}</span>
+              <span className="af-detail-version">{previewVersion === currentVersion ? `v${currentVersion}` : `Viewing v${previewVersion}`}</span>
+              <ChevronDownIcon size={16} />
+            </button>
+          </h1>
+        </AppHeader>
+      )}
+    >
         {viewMode === 'preview'
           ? (
             <ArtifactFrame
@@ -446,15 +478,12 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
           : (
             <div className="af-source" aria-label={`HTML source, version ${previewVersion}`}>
               {(sourceState.key !== sourceKey || sourceState.status === 'loading') && (
-                <div className="af-source-state" aria-label="Loading page source"><div className="af-skeleton af-skeleton-window" /></div>
+                <div className="af-stage-loading" role="status" aria-label="Loading page source"><Skeleton height="100%" radius={0} /></div>
               )}
               {sourceState.key === sourceKey && sourceState.status === 'error' && (
-                <div className="af-preview-error" role="status">
-                  <div className="af-preview-error-mark" aria-hidden="true">!</div>
-                  <strong>Source unavailable</strong>
-                  <p>{sourceState.message}</p>
-                  <button className="af-btn af-btn-secondary" type="button" onClick={() => setSourceReloadTick((n) => n + 1)}><ReloadIcon size={17} /> Reload</button>
-                </div>
+                <ErrorState title="Source unavailable" onRetry={() => setSourceReloadTick((n) => n + 1)} retryLabel="Reload">
+                  {sourceState.message}
+                </ErrorState>
               )}
               {sourceState.key === sourceKey && sourceState.status === 'ready' && (
                 <SourceViewer
@@ -465,12 +494,11 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
               )}
             </div>
           )}
-      </main>
 
-      <ShareSheet open={shareOpen} artifact={record} share={publicShare} busy={Boolean(busy)} needsUpdate={needsUpdate} onClose={() => setShareOpen(false)} onPublish={publish} onCopy={copyLink} onStop={stopSharing} />
       <ArtifactOptionsSheet
         open={optionsOpen}
         busy={Boolean(busy)}
+        notice={notice}
         description={record.description}
         originLabel={deletedChat ? 'Chat deleted' : showChatTitle && fromLabel ? `From: ${fromLabel}` : 'Return to the conversation'}
         originDisabled={deletedChat}
@@ -489,6 +517,8 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
           setDeleteOpen(true)
         }}
       />
+      {/* After the options dialog: that one closes first, so focus has somewhere to return. */}
+      <ShareSheet open={shareOpen} artifact={record} share={publicShare} busy={busy} notice={notice} needsUpdate={needsUpdate} onClose={() => setShareOpen(false)} onPublish={publish} onCopy={copyLink} onStop={stopSharing} />
       <VersionSheet
         open={versionsOpen}
         versions={record.versions}
@@ -497,8 +527,7 @@ export function Detail({ artifactId, storage, token, onPreviewFrame, onClose, on
         onSelect={(version) => setSelectedVersion(version === currentVersion ? null : version)}
         onClose={() => setVersionsOpen(false)}
       />
-      <DeleteSheet open={deleteOpen} title={record.title} busy={busy === 'delete'} onClose={() => setDeleteOpen(false)} onDelete={deleteArtifact} />
-      {toast && <div className={`af-toast${toast.tone ? ` is-${toast.tone}` : ''}`} role="status" key={toast.key}>{toast.message}</div>}
-    </div>
+      <DeleteSheet open={deleteOpen} title={record.title} busy={busy === 'delete'} notice={notice} onClose={() => setDeleteOpen(false)} onDelete={deleteArtifact} />
+    </AppShell>
   )
 }
