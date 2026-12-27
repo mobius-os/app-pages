@@ -33,7 +33,7 @@ import { VersionSheet } from './VersionTimeline.jsx'
 import { ArtifactOptionsSheet, DeleteSheet, ShareSheet } from './ShareSheet.jsx'
 import { copyPlainText } from './clipboard.js'
 import { createDetailSync } from './detailSync.js'
-import { removePageStorage } from './deletePage.js'
+import { removePageStorage, takeDownPublicLink } from './deletePage.js'
 import { pollWhileVisible } from './adaptivePoll.js'
 import { ChevronDownIcon, MoreIcon } from './Icons.jsx'
 
@@ -71,7 +71,6 @@ export function Detail(props) {
 function DetailScreen({ artifactId, storage, token, onPreviewFrame, onClose, onDeleted }) {
   const [record, setRecord] = useState(null)
   const [share, setShare] = useState(null)
-  const [shareKnown, setShareKnown] = useState(false)
   const [status, setStatus] = useState('loading')
   const [selectedVersion, setSelectedVersion] = useState(null)
   const [sourceReloadTick, setSourceReloadTick] = useState(0)
@@ -97,7 +96,6 @@ function DetailScreen({ artifactId, storage, token, onPreviewFrame, onClose, onD
   useEffect(() => {
     setStatus('loading')
     setShare(null)
-    setShareKnown(false)
     setSelectedVersion(null)
     setViewMode('preview')
     setSourceState({ key: '', status: 'idle', html: '', message: '' })
@@ -127,14 +125,12 @@ function DetailScreen({ artifactId, storage, token, onPreviewFrame, onClose, onD
       noteObserved('share', value)
       if (value) {
         setShare(value)
-        setShareKnown(true)
         return
       }
       // Keep a recovered share visible: bounded absence rechecks still return
       // null, and clearing would make Stop sharing disappear from a page that
       // is genuinely still live.
       setShare((current) => (current?.recovered ? current : null))
-      setShareKnown(true)
     }
     const sync = createDetailSync({
       artifactId,
@@ -255,7 +251,6 @@ function DetailScreen({ artifactId, storage, token, onPreviewFrame, onClose, onD
       detailSyncRef.current.acceptLocalShare(next)
     } else {
       setShare(next)
-      setShareKnown(true)
     }
   }
 
@@ -379,15 +374,9 @@ function DetailScreen({ artifactId, storage, token, onPreviewFrame, onClose, onD
     if (!record || busy) return
     setBusy('delete')
     try {
-      if (!shareKnown || share?.published) {
-        try {
-          await storage.unpublish(record.id)
-        } catch {
-          showNotice('Couldn\'t revoke the public link \u2014 try again', 'danger')
-          setBusy('')
-          return
-        }
-      }
+      // Deleting never takes a public link down, so take it down first,
+      // whatever the share state on screen says.
+      await takeDownPublicLink(storage, record.id)
       await removePageStorage(storage, record.id)
       onDeleted(record.id)
     } catch (error) {
