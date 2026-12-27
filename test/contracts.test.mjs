@@ -71,11 +71,22 @@ test('manifest keeps the Pages system prompt wiring', async () => {
   assert.ok(manifest.source_files.includes('pages-core.md'))
 })
 
-test('pages skill keeps its publish guards and tells a collision to merge', async () => {
+test('pages skill publishes only through the service and never repairs files by hand', async () => {
   const skill = await readSource('pages.md')
   assert.match(skill, /test -s page\.html/)
-  assert.match(skill, /\[ "\$CUR" != "\$BASE" \]/)
-  assert.match(skill, /another chat published from v\$BASE; re-read v\$NEXT, merge, retry/)
+  assert.match(skill, /mapi -X POST "\/api\/apps\/\$PAGES_APP_ID\/service\/publish"/)
+  assert.match(skill, /KEY="\$\{KEY:-\$\(openssl rand -hex 8\)\}"/)
+  assert.match(skill, /Never just raise `BASE`/)
+  assert.match(skill, /"sha256": hashlib\.sha256\(open\(page, "rb"\)\.read\(\)\)\.hexdigest\(\)/)
+  assert.match(skill, /Never retry a changed page under an old key/)
+  // A missing or forbidden service is terminal, never a reason to retry or to
+  // fall back to direct writes.
+  assert.match(skill, /case "\$CODE" in 403\|404\)[\s\S]*?exit 2 ;;/)
+  assert.match(skill, /\| HTTP 404 or 403 [^\n]*\*\*Stop\.\*\* Do not run the block again/)
+  assert.doesNotMatch(skill, /\| `busy`[^\n]*40[34]/)
+  assert.match(skill, /neither adopts nor removes it/)
+  // No direct writer of records or versions remains in the recipe.
+  assert.doesNotMatch(skill, /noclobber|os\.replace|> "\$D\/versions|open\(tmp, "w"\)/)
   assert.doesNotMatch(skill, /retry with the next number/)
   // The syntax-check recipe's behavior is exercised in syntax-recipe.test.mjs.
   // Its parser comes from one absolute host directory, never one near the page.
@@ -299,4 +310,32 @@ test('detail delegates polling ownership and local share mutations to one synchr
   // A return to view or focus (`resumed`) forces the share re-check.
   assert.match(source, /refresh\(\{ forceShare: resumed \}\)/)
   assert.match(source, /detailSyncRef\.current\.acceptLocalShare\(next\)/)
+})
+
+test('manifest declares the private service that owns publish and delete', async () => {
+  const manifest = JSON.parse(await readSource('mobius.json'))
+  assert.deepEqual(manifest.service, { id: 'pages', entry: 'service.py', access: 'self' })
+  assert.ok(manifest.source_files.includes('service.py'))
+  const service = await readSource('service.py')
+  // Stdlib only: the app declares no Python environment.
+  assert.equal(manifest.python, undefined)
+  for (const line of service.split('\n').filter((l) => /^(import|from) /.test(l))) {
+    assert.match(line, /^(from __future__ import annotations|from datetime import UTC, datetime|from pathlib import Path|import (contextlib|fcntl|hashlib|json|os|re|shutil|stat|sys|time))$/, line)
+  }
+  // The screen has no second deletion path beside the service.
+  const deletePage = await readSource('ui/deletePage.js')
+  assert.match(deletePage, /storage\.deletePage\(artifactId\)/)
+  // Its only removal is the share record, never page files.
+  assert.doesNotMatch(deletePage, /removeFolder/)
+  assert.deepEqual(deletePage.match(/storage\.remove\([^)]*\)/g), ['storage.remove(`shares/${artifactId}.json`)'])
+  // Deleting never takes a public link down: the screen always stops sharing
+  // and removes the share record first, and the service refuses a page that
+  // still looks public.
+  const detail = await readSource('ui/Detail.jsx')
+  const flow = detail.slice(detail.indexOf('async function deleteArtifact('))
+  const takeDown = flow.indexOf('takeDownPublicLink(storage, record.id)')
+  const remove = flow.indexOf('removePageStorage(storage, record.id)')
+  assert.ok(takeDown !== -1 && takeDown < remove)
+  assert.doesNotMatch(flow.slice(0, remove), /share\?\.published|setJSON/)
+  assert.match(service, /def refuse_while_shared\(/)
 })
