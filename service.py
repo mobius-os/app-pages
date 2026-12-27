@@ -826,7 +826,8 @@ def refuse_while_shared(root: Path, page_id: str) -> None:
   sharing. Deleting the page first would remove the app's only pointers to it
   (the platform's token hint and the app's share record) and leave it public
   with no way to revoke it from the app. The platform removes its hint only
-  once the link is dead, and the screen marks the record stopped after that.
+  once the link is dead, and the screen removes the share record after that
+  (a missing record is not a claim of being public).
   """
   if os.path.lexists(inside(root, "projects", page_id, "build", "publish-token.txt")):
     evidence = "publish-token"
@@ -840,8 +841,8 @@ def refuse_while_shared(root: Path, page_id: str) -> None:
     evidence = "share-record"
   raise Refusal(
     409, "shared",
-    f"{page_id} still has a public link. Stop sharing it in the Pages app first; "
-    "nothing was deleted.",
+    f"{page_id} still has a public link, so nothing was deleted. Deleting it "
+    "from the Pages app takes the link down first; try again.",
     evidence=evidence,
   )
 

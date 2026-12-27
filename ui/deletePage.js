@@ -1,4 +1,27 @@
 /**
+ * Take a page's public link down before deleting it. Deleting never takes a
+ * link down by itself, so the service refuses (409 `shared`) while the
+ * platform's publish-token hint exists or the share record says `published`.
+ *
+ * Both signals are cleared unconditionally, whatever the screen believes about
+ * the share: the record can say stopped while the link is live (a re-share
+ * whose record was never saved). `unpublish` succeeds when nothing is public,
+ * and it is what removes the platform's hint. The share record is then
+ * removed rather than rewritten as stopped: a removal is never refused by the
+ * storage cap, and the service treats a missing record as not shared. A
+ * queued removal has not happened yet, so it stops the deletion.
+ */
+export async function takeDownPublicLink(storage, artifactId) {
+  try {
+    await storage.unpublish(artifactId)
+    const removed = await storage.remove(`shares/${artifactId}.json`)
+    if (removed?.queued) throw new Error('The share record removal is still pending.')
+  } catch {
+    throw new Error('Couldn\u2019t take the public link down. Nothing was deleted; try again.')
+  }
+}
+
+/**
  * Delete a page through the Pages service, the single owner of publishing and
  * deleting. The service removes the record before any content and records a
  * permanent tombstone, all serialized with agent publishes, so a publish can

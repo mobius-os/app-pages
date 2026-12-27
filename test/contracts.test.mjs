@@ -325,14 +325,17 @@ test('manifest declares the private service that owns publish and delete', async
   // The screen has no second deletion path beside the service.
   const deletePage = await readSource('ui/deletePage.js')
   assert.match(deletePage, /storage\.deletePage\(artifactId\)/)
-  assert.doesNotMatch(deletePage, /removeFolder|storage\.remove\(/)
-  // Deleting never takes a public link down: the screen stops sharing and
-  // records it first, and the service refuses a page that still looks public.
+  // Its only removal is the share record, never page files.
+  assert.doesNotMatch(deletePage, /removeFolder/)
+  assert.deepEqual(deletePage.match(/storage\.remove\([^)]*\)/g), ['storage.remove(`shares/${artifactId}.json`)'])
+  // Deleting never takes a public link down: the screen always stops sharing
+  // and removes the share record first, and the service refuses a page that
+  // still looks public.
   const detail = await readSource('ui/Detail.jsx')
   const flow = detail.slice(detail.indexOf('async function deleteArtifact('))
-  const unpublish = flow.indexOf('storage.unpublish(record.id)')
-  const stopped = flow.indexOf('setJSON(`shares/${record.id}.json`, stoppedShare(share))')
+  const takeDown = flow.indexOf('takeDownPublicLink(storage, record.id)')
   const remove = flow.indexOf('removePageStorage(storage, record.id)')
-  assert.ok(unpublish !== -1 && unpublish < stopped && stopped < remove)
+  assert.ok(takeDown !== -1 && takeDown < remove)
+  assert.doesNotMatch(flow.slice(0, remove), /share\?\.published|setJSON/)
   assert.match(service, /def refuse_while_shared\(/)
 })

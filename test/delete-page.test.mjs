@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { makeStorage } from '../storage.js'
-import { removePageStorage } from '../ui/deletePage.js'
+import { removePageStorage, takeDownPublicLink } from '../ui/deletePage.js'
 
 const SERVICE_DELETE = '/api/apps/1/service/delete'
 
@@ -68,4 +68,102 @@ test('an offline request keeps the page and is not queued for later', async (t) 
   const h = harness(t, () => { throw new TypeError('network unavailable') })
   await assert.rejects(removePageStorage(h.storage, 'p1'), /could not be confirmed \(network unavailable\)/)
   assert.deepEqual(h.calls, [`POST ${SERVICE_DELETE}`])
+})
+
+// The screen's whole delete flow against a model of the platform and the
+// service: the platform's publish-token hint, the app's share record, a
+// storage cap that refuses every write, and the service's 409 `shared` rule.
+function platform(t, { hint, share, atCap = false }) {
+  const state = { hint, share: share ?? null, deleted: false }
+  const calls = []
+  const previousWindow = globalThis.window
+  globalThis.window = undefined
+  t.after(() => {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  })
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const method = options.method || 'GET'
+    calls.push(`${method} ${url}`)
+    if (url === '/api/apps/1/publish?project_id=p1' && method === 'DELETE') {
+      state.hint = false // the link is dead, so the platform drops its hint
+      return new Response(null, { status: 204 })
+    }
+    if (url === '/api/storage/apps/1/shares/p1.json' && method === 'PUT') {
+      if (atCap) return Response.json({ detail: 'Storage limit reached.' }, { status: 413 })
+      state.share = JSON.parse(options.body)
+      return Response.json({ ok: true })
+    }
+    if (url === '/api/storage/apps/1/shares/p1.json' && method === 'DELETE') {
+      if (state.share === null) return new Response(null, { status: 404 })
+      state.share = null // a removal is never refused by the cap
+      return new Response(null, { status: 204 })
+    }
+    if (url === SERVICE_DELETE && method === 'POST') {
+      if (state.hint || state.share?.published === true) {
+        return Response.json({ status: 'shared', detail: 'p1 still has a public link.' }, { status: 409 })
+      }
+      state.deleted = true
+      return Response.json({ status: 'deleted', id: 'p1', replayed: false, leftovers: [] })
+    }
+    throw new Error(`unexpected ${method} ${url}`)
+  })
+  return { state, calls, storage: makeStorage(1, 'test-token') }
+}
+
+async function deleteLikeTheScreen(storage) {
+  await takeDownPublicLink(storage, 'p1')
+  return removePageStorage(storage, 'p1')
+}
+
+test('a shared page still deletes when storage is at its cap', async (t) => {
+  const p = platform(t, { hint: true, share: { published: true, token: 'tok' }, atCap: true })
+  const result = await deleteLikeTheScreen(p.storage)
+  assert.equal(result.status, 'deleted')
+  assert.equal(p.state.deleted, true)
+  assert.equal(p.state.hint, false)
+  assert.ok(!p.calls.some((call) => call.startsWith('PUT ')), 'no write the cap could refuse')
+  assert.deepEqual(p.calls, [
+    'DELETE /api/apps/1/publish?project_id=p1',
+    'DELETE /api/storage/apps/1/shares/p1.json',
+    `POST ${SERVICE_DELETE}`,
+  ])
+})
+
+test('a stopped share record with a live link still takes the link down and deletes', async (t) => {
+  const p = platform(t, { hint: true, share: { published: false, stopped_at: '2026-12-01T00:00:00Z' } })
+  const result = await deleteLikeTheScreen(p.storage)
+  assert.equal(result.status, 'deleted')
+  assert.equal(p.state.hint, false, 'the live link was revoked')
+  assert.equal(p.state.share, null)
+  assert.equal(p.calls[0], 'DELETE /api/apps/1/publish?project_id=p1')
+})
+
+test('a page that was never shared deletes after a harmless unpublish', async (t) => {
+  const p = platform(t, { hint: false, share: null })
+  const result = await deleteLikeTheScreen(p.storage)
+  assert.equal(result.status, 'deleted')
+  assert.equal(p.calls.length, 3)
+})
+
+test('a failed unpublish stops before the share record or the page is touched', async (t) => {
+  const calls = []
+  const storage = {
+    async unpublish() { calls.push('unpublish'); throw new Error('Could not stop sharing (502).') },
+    async remove(path) { calls.push(`remove ${path}`); return { synced: true } },
+    async deletePage() { calls.push('deletePage'); return { status: 'deleted', id: 'p1' } },
+  }
+  await assert.rejects(deleteLikeTheScreen(storage), /take the public link down\. Nothing was deleted/)
+  assert.deepEqual(calls, ['unpublish'])
+})
+
+test('a queued share record removal stops the deletion', async (t) => {
+  const calls = []
+  const storage = {
+    async unpublish() { calls.push('unpublish') },
+    async remove(path) { calls.push(`remove ${path}`); return { queued: true } },
+    async deletePage() { calls.push('deletePage'); return { status: 'deleted', id: 'p1' } },
+  }
+  await assert.rejects(deleteLikeTheScreen(storage), /take the public link down\. Nothing was deleted/)
+  assert.deepEqual(calls, ['unpublish', 'remove shares/p1.json'])
 })
