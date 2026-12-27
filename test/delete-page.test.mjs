@@ -73,7 +73,7 @@ test('an offline request keeps the page and is not queued for later', async (t) 
 // The screen's whole delete flow against a model of the platform and the
 // service: the platform's publish-token hint, the app's share record, a
 // storage cap that refuses every write, and the service's 409 `shared` rule.
-function platform(t, { hint, share, atCap = false }) {
+function platform(t, { hint, share, atCap = false, guest = false, unpublishStatus = null }) {
   const state = { hint, share: share ?? null, deleted: false }
   const calls = []
   const previousWindow = globalThis.window
@@ -86,6 +86,9 @@ function platform(t, { hint, share, atCap = false }) {
     const method = options.method || 'GET'
     calls.push(`${method} ${url}`)
     if (url === '/api/apps/1/publish?project_id=p1' && method === 'DELETE') {
+      // Only the installation owner may stop sharing, whatever is public.
+      if (guest) return Response.json({ detail: 'Only the owner can unpublish.' }, { status: 403 })
+      if (unpublishStatus) return Response.json({ detail: 'Publishing failed.' }, { status: unpublishStatus })
       state.hint = false // the link is dead, so the platform drops its hint
       return new Response(null, { status: 204 })
     }
@@ -166,4 +169,50 @@ test('a queued share record removal stops the deletion', async (t) => {
   }
   await assert.rejects(deleteLikeTheScreen(storage), /take the public link down\. Nothing was deleted/)
   assert.deepEqual(calls, ['unpublish', 'remove shares/p1.json'])
+})
+
+test('unpublish errors carry their HTTP status', async (t) => {
+  const p = platform(t, { hint: false, share: null, guest: true })
+  await assert.rejects(p.storage.unpublish('p1'), (error) => error.status === 403 && /Only the owner/.test(error.message))
+})
+
+test('a guest deletes a page that was never shared', async (t) => {
+  const p = platform(t, { hint: false, share: null, guest: true })
+  const result = await deleteLikeTheScreen(p.storage)
+  assert.equal(result.status, 'deleted')
+  assert.equal(p.state.deleted, true)
+  assert.deepEqual(p.calls, [
+    'DELETE /api/apps/1/publish?project_id=p1',
+    `POST ${SERVICE_DELETE}`,
+  ])
+})
+
+test('a guest deleting a page with a stopped share record and no link succeeds', async (t) => {
+  const p = platform(t, { hint: false, share: { published: false }, guest: true })
+  const result = await deleteLikeTheScreen(p.storage)
+  assert.equal(result.status, 'deleted')
+})
+
+for (const [name, options] of [
+  ['a live token hint', { hint: true, share: null }],
+  ['a published share record', { hint: false, share: { published: true, token: 'tok' } }],
+]) {
+  test(`a guest cannot delete a page with ${name}, and the record is left alone`, async (t) => {
+    const p = platform(t, { ...options, guest: true })
+    const before = structuredClone(p.state)
+    await assert.rejects(deleteLikeTheScreen(p.storage), /could not be confirmed \(p1 still has a public link\.\)/)
+    assert.deepEqual(p.state, before, 'nothing was taken down, removed or deleted')
+    assert.ok(!p.calls.some((call) => call.includes('/api/storage/')), 'the share record was not touched')
+    assert.deepEqual(p.calls, [
+      'DELETE /api/apps/1/publish?project_id=p1',
+      `POST ${SERVICE_DELETE}`,
+    ])
+  })
+}
+
+test('a 500 from unpublish still stops the deletion', async (t) => {
+  const p = platform(t, { hint: false, share: null, unpublishStatus: 500 })
+  await assert.rejects(deleteLikeTheScreen(p.storage), /take the public link down\. Nothing was deleted/)
+  assert.equal(p.state.deleted, false)
+  assert.deepEqual(p.calls, ['DELETE /api/apps/1/publish?project_id=p1'])
 })

@@ -841,8 +841,9 @@ def refuse_while_shared(root: Path, page_id: str) -> None:
     evidence = "share-record"
   raise Refusal(
     409, "shared",
-    f"{page_id} still has a public link, so nothing was deleted. Deleting it "
-    "from the Pages app takes the link down first; try again.",
+    f"{page_id} still has a public link, so nothing was deleted. The link has "
+    "to be taken down first: the owner can stop sharing the page, or delete it "
+    "from the Pages app, which takes the link down before deleting.",
     evidence=evidence,
   )
 

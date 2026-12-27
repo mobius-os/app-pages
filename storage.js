@@ -164,8 +164,7 @@ export function makeStorage(appId, token) {
       method: 'DELETE', headers: auth,
     })
     if (!response.ok && response.status !== 404) {
-      const detail = await responseDetail(response)
-      throw new Error(detail || `Could not stop sharing (${response.status}).`)
+      throw await responseError(response, `Could not stop sharing (${response.status}).`)
     }
   }
 

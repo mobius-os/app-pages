@@ -545,6 +545,9 @@ test('a page with a live public link is not deleted until sharing is stopped', (
   const hinted = call(root, 'delete', { id: 'p1' })
   assert.equal(hinted.status, 409)
   assert.deepEqual([hinted.body.status, hinted.body.evidence], ['shared', 'publish-token'])
+  // The refusal reaches guests too, who cannot take a link down themselves.
+  assert.match(hinted.body.detail, /owner can stop sharing/)
+  assert.doesNotMatch(hinted.body.detail, /try again/i)
   intact('token hint')
   assert.equal(text(root, 'projects/p1/build/publish-token.txt'), 'abcdef0123456789')
 

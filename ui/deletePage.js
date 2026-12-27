@@ -10,10 +10,22 @@
  * removed rather than rewritten as stopped: a removal is never refused by the
  * storage cap, and the service treats a missing record as not shared. A
  * queued removal has not happened yet, so it stops the deletion.
+ *
+ * Only the installation owner may stop sharing, so a shared-browser guest gets
+ * 403 even when nothing is public. Then nothing is taken down, the record is
+ * left as it is (removing a `published` record while the link is live would
+ * defeat the service's check), and the service decides: it deletes a page
+ * that is not public and refuses one that still looks public. Every other
+ * failure stops the deletion.
  */
 export async function takeDownPublicLink(storage, artifactId) {
   try {
-    await storage.unpublish(artifactId)
+    try {
+      await storage.unpublish(artifactId)
+    } catch (error) {
+      if (error?.status === 403) return
+      throw error
+    }
     const removed = await storage.remove(`shares/${artifactId}.json`)
     if (removed?.queued) throw new Error('The share record removal is still pending.')
   } catch {
