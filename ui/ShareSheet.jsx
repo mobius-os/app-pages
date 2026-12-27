@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 import { Alert, Button, ConfirmDialog, IconButton, List, ListRow, Modal } from '@mobius/ui'
 import { artifactLinkPreviewDataUrl } from '../linkPreview.js'
 import {
@@ -10,9 +10,12 @@ import {
   TrashIcon,
 } from './Icons.jsx'
 
-/* A dialog covers the app's toasts, so what happened is said inside it. */
+/* A dialog covers the app's toasts, so what happened is said inside it. On a
+   short screen the end of the dialog is out of view, so it is scrolled to. */
 function Notice({ notice }) {
-  return notice ? <Alert className="af-notice" tone={notice.tone} title={notice.message} /> : null
+  const ref = useRef(null)
+  useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest' }) }, [notice])
+  return notice ? <div ref={ref}><Alert className="af-notice" tone={notice.tone} title={notice.message} /></div> : null
 }
 
 export function ShareSheet({
