@@ -339,3 +339,20 @@ test('manifest declares the private service that owns publish and delete', async
   assert.doesNotMatch(flow.slice(0, remove), /share\?\.published|setJSON/)
   assert.match(service, /def refuse_while_shared\(/)
 })
+
+test('manifest declares its pages as creations in the folders it really uses', async () => {
+  const manifest = JSON.parse(await readSource('mobius.json'))
+  const service = await readSource('service.py')
+  const domain = await readSource('domain.js')
+  const creations = manifest.contributes?.creations
+  assert.deepEqual(creations, {
+    version: 1, records: 'artifacts', sources: 'sources', open: 'artifact',
+  })
+  // Records live at <records>/<id>.json, editable source at <sources>/<id>/,
+  // and an item opens with <open>:<id>.
+  assert.match(service, new RegExp(`inside\\(root, "${creations.records}", f"\\{page_id\\}\\.json"\\)`))
+  assert.match(service, new RegExp(`\`${creations.sources}/<id>\``))
+  const { artifactIntent } = await import('../domain.js')
+  assert.equal(artifactIntent(`${creations.open}:launch-brief`), 'launch-brief')
+  assert.match(domain, /export function artifactIntent/)
+})
