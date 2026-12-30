@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { Alert, AppHeader, AppIcon, AppShell, Card, ContentContainer, Grid, Section } from '@mobius/ui'
 import { friendlyLoadError, isValidProjectId } from '../domain.js'
 import { ArtifactCard } from './ArtifactCard.jsx'
 import { Empty, LoadError } from './Empty.jsx'
@@ -46,7 +47,6 @@ function groupArtifacts(artifacts) {
 
 export function Gallery({ appId, storage, onOpen, inactive = false }) {
   const [artifacts, setArtifacts] = useState([])
-  const [iconOk, setIconOk] = useState(true)
   const [shares, setShares] = useState(new Map())
   const [importable, setImportable] = useState(new Set())
   const [status, setStatus] = useState('loading')
@@ -123,66 +123,59 @@ export function Gallery({ appId, storage, onOpen, inactive = false }) {
     }
   }, [inactive, load])
 
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+  const summary = status === 'loading'
+    ? 'Loading your catalog…'
+    : [plural(artifacts.length, 'page'), plural(versionCount, 'version'), sharedCount && `${sharedCount} shared`].filter(Boolean).join(' · ')
+
   return (
-    <div
-      className="af-view af-gallery"
+    <AppShell
+      width="wide"
+      className="af-gallery"
       aria-hidden={inactive || undefined}
       inert={inactive || undefined}
+      header={(
+        <AppHeader
+          title="Pages"
+          subtitle={<span aria-live="polite">{summary}</span>}
+          icon={<AppIcon src={`/api/apps/${appId}/icon?size=64`} name="Pages" size={34} className="af-mark" />}
+        />
+      )}
     >
-      <header className="af-header">
-        <div className="af-brand">
-          <span className="af-mark" aria-hidden="true">
-            {iconOk
-              ? <img src={`/api/apps/${appId}/icon?size=64`} alt="" onError={() => setIconOk(false)} />
-              : <span className="af-mark-fallback">A</span>}
-          </span>
-          <div className="af-brand-copy">
-            <h1>Pages</h1>
-            <p aria-live="polite">{status === 'loading' ? 'Loading your catalog…' : `${artifacts.length} ${artifacts.length === 1 ? 'page' : 'pages'} · ${versionCount} ${versionCount === 1 ? 'version' : 'versions'}${sharedCount ? ` · ${sharedCount} shared` : ''}${partial ? ' · offline, list may be incomplete' : ''}`}</p>
+      <ContentContainer className="af-page">
+        {partial && <Alert tone="warning" title="Offline, list may be incomplete" />}
+        <Card as="section" className="af-skill-note" aria-label="About Pages">
+          <img src={SKILLS_ICON} alt="" aria-hidden="true" />
+          <div>
+            <h2 className="m-card__title">Pages comes with a creation skill.</h2>
+            <p className="m-card__body">Ask for a mockup, diagram, interactive explainer, or polished report in any chat; Möbius will keep it here with its versions and source conversation.</p>
           </div>
-        </div>
-      </header>
-
-      <main className="af-scroll" id="af-main">
-        <div className="af-page">
-          <section className="af-skill-note" aria-label="About Pages">
-            <img className="af-skill-note-icon" src={SKILLS_ICON} alt="" aria-hidden="true" />
-            <div>
-              <strong>Pages comes with a creation skill.</strong>
-              <span>Ask for a mockup, diagram, interactive explainer, or polished report in any chat; Möbius will keep it here with its versions and source conversation.</span>
-            </div>
-          </section>
-          {status === 'error' && <LoadError message={error} onRetry={load} />}
-          {status === 'ready' && artifacts.length === 0 && <Empty />}
-          {status === 'ready' && artifacts.length > 0 && (
-            <div className="af-history">
-              {groups.map((group) => (
-                <section className="af-date-group" key={group.key} aria-labelledby={`artifacts-${group.key}`}>
-                  <h2 id={`artifacts-${group.key}`}>{group.label}</h2>
-                  <div className="af-card-list">
-                    {group.artifacts.map((artifact) => (
-                      <ArtifactCard
-                        key={artifact.id}
-                        artifact={artifact}
-                        shared={shares.get(artifact.id)?.published === true}
-                        storage={storage}
-                        onOpen={onOpen}
-                        canImport={importable.has(String(artifact.id))}
-                        onImport={async () => {
-                          try {
-                            await window.mobius.projects.importSource(artifact.id)
-                            setImportable(current => new Set([...current].filter(id => id !== String(artifact.id))))
-                          } finally { load() }
-                        }}
-                      />
-                    ))}
-                  </div>
-                </section>
+        </Card>
+        {status === 'error' && <LoadError message={error} onRetry={load} />}
+        {status === 'ready' && artifacts.length === 0 && <Empty />}
+        {status === 'ready' && artifacts.length > 0 && groups.map((group) => (
+          <Section key={group.key} title={group.label} aria-label={group.label}>
+            <Grid min={360} gap={4}>
+              {group.artifacts.map((artifact) => (
+                <ArtifactCard
+                  key={artifact.id}
+                  artifact={artifact}
+                  shared={shares.get(artifact.id)?.published === true}
+                  storage={storage}
+                  onOpen={onOpen}
+                  canImport={importable.has(String(artifact.id))}
+                  onImport={async () => {
+                    try {
+                      await window.mobius.projects.importSource(artifact.id)
+                      setImportable(current => new Set([...current].filter(id => id !== String(artifact.id))))
+                    } finally { load() }
+                  }}
+                />
               ))}
-            </div>
-          )}
-        </div>
-      </main>
-    </div>
+            </Grid>
+          </Section>
+        ))}
+      </ContentContainer>
+    </AppShell>
   )
 }

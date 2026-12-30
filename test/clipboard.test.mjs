@@ -86,3 +86,22 @@ test('copyPlainText reports failure and cleans up when both copy paths fail', as
   assert.equal(copied, false)
   assert.equal(removed, true)
 })
+
+test('copyPlainText selects inside an open dialog, where the page behind is inert', async () => {
+  const hosts = []
+  const host = (name) => ({ appendChild() { hosts.push(name) } })
+  const textarea = { style: {}, value: '', setAttribute() {}, focus() {}, select() {}, setSelectionRange() {}, remove() {} }
+  const copied = await copyPlainText('public link', {
+    navigatorRef: {},
+    documentRef: {
+      activeElement: null,
+      body: host('body'),
+      querySelector: (selector) => (selector === 'dialog[open]' ? host('dialog') : null),
+      createElement: () => textarea,
+      execCommand: () => true,
+    },
+  })
+
+  assert.equal(copied, true)
+  assert.deepEqual(hosts, ['dialog'])
+})

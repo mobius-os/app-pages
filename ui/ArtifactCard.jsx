@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { DotsHorizontal } from '@openai/apps-sdk-ui/components/Icon'
-import { ChevronRightIcon } from './Icons.jsx'
+import { Badge, Card, IconButton } from '@mobius/ui'
+import { ChevronRightIcon, MoreIcon } from './Icons.jsx'
 import { ArtifactThumbnail } from './ArtifactThumbnail.jsx'
 
 function formatDate(value) {
@@ -44,7 +44,7 @@ export function ArtifactCard({ artifact, shared, storage, onOpen, canImport = fa
   }
   const version = Number(artifact.current_version) || 1
   return (
-    <article className="af-card" onContextMenu={openMenu}
+    <Card as="article" className="af-card" onContextMenu={openMenu}
       onKeyDown={event => {
         if (event.key === 'Escape' && menu) { event.stopPropagation(); setMenu(false); menuButton.current?.focus() }
       }}
@@ -52,18 +52,15 @@ export function ArtifactCard({ artifact, shared, storage, onOpen, canImport = fa
     >
       <ArtifactThumbnail artifact={artifact} storage={storage} />
       <div className="af-card-body">
-        <span className="af-card-main">
-          <span className="af-card-topline">
-            <span className="af-card-title">{artifact.title || 'Untitled artifact'}</span>
-            {shared && <span className="af-badge af-badge-shared">Shared</span>}
-          </span>
-          {artifact.description && <span className="af-card-description">{artifact.description}</span>}
-          <span className="af-card-meta">
-            <span className="af-chip">v{version}</span>
-            <span>{formatDate(artifact.updated_at || artifact.created_at)}</span>
-          </span>
-        </span>
-        <span className="af-card-chevron" aria-hidden="true"><ChevronRightIcon size={18} /></span>
+        <div className="af-card-main">
+          <div className="af-card-topline">
+            <h3 className="m-card__title">{artifact.title || 'Untitled artifact'}</h3>
+            {shared && <Badge tone="success">Shared</Badge>}
+          </div>
+          {artifact.description && <p className="m-card__body af-card-description">{artifact.description}</p>}
+          <p className="af-card-meta">v{version} · {formatDate(artifact.updated_at || artifact.created_at)}</p>
+        </div>
+        <ChevronRightIcon className="af-card-chevron" size={16} />
       </div>
       <button
         type="button"
@@ -87,18 +84,16 @@ export function ArtifactCard({ artifact, shared, storage, onOpen, canImport = fa
         aria-label={`Open ${artifact.title || 'artifact'}, version ${version}`}
       />
       {canImport && <>
-        <button type="button" className="af-card-options" ref={menuButton}
-          aria-label={`Actions for ${artifact.title || 'page'}`} aria-expanded={menu}
-          onClick={() => setMenu(value => !value)}>
-          <DotsHorizontal width={20} height={20} />
-        </button>
-        {menu && <div className="af-card-actions" aria-label="Page actions">
-          <button type="button" ref={actionRef} disabled={busy} onClick={addToProjects}>
+        <IconButton className="af-card-options" variant="filled" ref={menuButton}
+          label={`Actions for ${artifact.title || 'page'}`} aria-expanded={menu}
+          onClick={() => setMenu(value => !value)} icon={<MoreIcon />} />
+        {menu && <div className="m-popover af-card-actions" role="group" aria-label="Page actions">
+          <button type="button" className="m-menu__row" ref={actionRef} disabled={busy} onClick={addToProjects}>
             {busy ? 'Adding…' : 'Add to Projects'}
           </button>
           {error && <p role="alert">{error}</p>}
         </div>}
       </>}
-    </article>
+    </Card>
   )
 }

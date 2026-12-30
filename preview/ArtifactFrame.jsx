@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { ReloadIcon } from '../ui/Icons.jsx'
+import { ErrorState, Skeleton } from '@mobius/ui'
 import { injectArtifactStorageShim, versionPath } from '../domain.js'
 import { injectArtifactPreviewLinkShim } from './artifactLinks.js'
 import { injectArtifactShellShortcutShim } from './shellShortcuts.js'
@@ -73,18 +73,13 @@ export function ArtifactFrame({
     <div className="af-preview">
       {(state.status === 'loading' || state.status === 'staged') && (
         <div className="af-preview-loading" aria-label="Loading artifact preview">
-          <div className="af-skeleton af-skeleton-window" />
+          <Skeleton height="100%" radius={0} />
         </div>
       )}
       {state.status === 'error' && (
-        <div className="af-preview-error" role="status">
-          <div className="af-preview-error-mark" aria-hidden="true">!</div>
-          <strong>Preview unavailable</strong>
-          <p>{state.message}</p>
-          <button className="af-btn af-btn-secondary" type="button" onClick={() => setLocalReload((n) => n + 1)}>
-            <ReloadIcon size={17} /> Reload
-          </button>
-        </div>
+        <ErrorState title="Preview unavailable" onRetry={() => setLocalReload((n) => n + 1)} retryLabel="Reload">
+          {state.message}
+        </ErrorState>
       )}
       {(state.status === 'staged' || state.status === 'ready') && (
         <iframe

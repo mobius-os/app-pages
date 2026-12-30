@@ -35,7 +35,10 @@ export async function copyPlainText(text, {
       opacity: '0',
       fontSize: '16px',
     })
-    documentRef.body.appendChild(textarea)
+    // An open dialog makes everything outside it inert: a textarea in the body
+    // could not be selected there, yet the copy would still report success.
+    const host = documentRef.querySelector?.('dialog[open]') ?? documentRef.body
+    host.appendChild(textarea)
     textarea.focus({ preventScroll: true })
     textarea.select()
     textarea.setSelectionRange(0, textarea.value.length)
